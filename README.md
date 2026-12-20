@@ -2,6 +2,10 @@
 
 SableClevisLib is a Java library for connecting moving structures to each other or to the world in Minecraft. Mod developers can combine Sable physics constraints, and builders can use an optional wand to set up hinges, springs, ropes and guided motion.
 
+[Download the main JAR](release/) · [下载成品 JAR](release/)
+
+Place the JAR in your game's `mods` folder or use it as a compile dependency in your mod.
+
 ## Dependencies and compatibility
 
 Built for **Minecraft 1.21.1**, **NeoForge 21.1.228+** and **Java 21**. Requires **Sable 2.0.0+** and its dependencies.

@@ -82,4 +82,6 @@
 
 # Only published builds belong in release.
 !/release/
-!/release/sableclevislib-*-release.jar
+!/release/sableclevislib-[0-9]*.jar
+/release/*-javadoc.jar
+/release/*-sources.jar
