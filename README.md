@@ -14,10 +14,12 @@ Built for **Minecraft 1.21.1**, **NeoForge 21.1.228+** and **Java 21**. Requires
 
 ## License
 
-[MIT](LICENSE) · Copyright (c) 2026 MIKOALOPEX. Retain the copyright and permission notices. Anyone selling a modified copy, including modpack authors, must credit the source or original author. See [attribution](docs/ARCHITECTURE.md#署名与再分发).
+[MIT](LICENSE) · Copyright (c) 2026 MIKOALOPEX. Keep the copyright and permission notices with copies or substantial portions of the project. This credits the author, including in paid releases. [Attribution](docs/en/ARCHITECTURE.md#attribution-and-redistribution) does not require listing SableClevisLib as a dependency.
 
 ## Development
 
-Compile against the main JAR and Sable. If your mod requires this library, declare `sableclevislib` as a required NeoForge dependency. The Java API works independently of the wand and blueprint integrations. The matching `-javadoc.jar` is for your IDE.
+To call the Java API, compile against the main JAR and Sable. Attach the matching `-javadoc.jar` in your IDE. The API works independently of the wand and blueprint integrations.
 
-[玩家指南](docs/PLAYER_GUIDE.md) · [API 指南](docs/API.md) · [源码与构建](docs/ARCHITECTURE.md) · [Consumer.java](examples/consumer/src/main/java/example/clevis/Consumer.java)
+English · [Player guide](docs/en/PLAYER_GUIDE.md) · [API guide](docs/en/API.md) · [Architecture and build](docs/en/ARCHITECTURE.md) · [Consumer.java](examples/consumer/src/main/java/example/clevis/Consumer.java)
+
+简体中文 · [玩家指南](docs/PLAYER_GUIDE.md) · [API 指南](docs/API.md) · [源码与构建](docs/ARCHITECTURE.md)

@@ -1,5 +1,7 @@
 # SableClevisLib 项目结构与打包
 
+简体中文 · [English](en/ARCHITECTURE.md)
+
 [源码分层](#源码分层) · [发布文件](#发布文件) · [适配层边界](#适配层边界) · [构建与开发运行](#构建与开发运行) · [署名与再分发](#署名与再分发)
 
 玩家和调用 API 的模组都使用同一个主 JAR。安装条件见 [README](../README.md)，调用约定见 [API 指南](API.md)。
@@ -37,7 +39,8 @@ SableClevisLib/
 │  ├─ src/main/resources/          工具模组信息和中英文语言文件
 │  ├─ src/client/java/             界面、选点和世界渲染
 │  └─ build.gradle                 编译工具及客户端代码
-├─ docs/                           玩家和开发者文档
+├─ docs/                           中文玩家和开发者文档
+│  └─ en/                          英文版指南
 ├─ examples/consumer/              独立编译的 API 调用示例
 ├─ build.gradle                    主库与兼容层编译、成品打包
 ├─ settings.gradle                 注册工具子工程
@@ -113,12 +116,12 @@ Sable 是必需的外部依赖。LDLib2、Create、Sable Photomancy 和 Synaxis 
 
 ## 署名与再分发
 
-本项目采用 [MIT 许可](../LICENSE)，原作者为 **MIKOALOPEX**。个人使用者、整合包作者和独立开发者均可修改和分发本模组。**修改本模组代码后付费出售时，必须保留来源或原作者署名。** 署名位置不限，可放在随包提供的源代码、标题栏、模组介绍、致谢、许可文件或其他随作品提供的位置。
+本项目采用 [MIT 许可](../LICENSE)，原作者为 **MIKOALOPEX**。个人使用者、整合包作者和独立开发者都可以复用、修改、分发或出售本项目的代码。**注明出处无需将 SableClevisLib 列为必装前置。** 是否需要单独安装本库，取决于你的模组运行时是否调用它。
 
-可直接使用以下署名。
+无论免费分发还是付费出售修改版，随本项目的副本或其实质性部分保留 `Copyright (c) 2026 MIKOALOPEX` 和 MIT 许可声明，即已满足署名要求。最简单的做法是随包附上原 `LICENSE`。也可以把这两项声明放入随包提供的第三方许可文件，无需在游戏界面、模组列表或发布页重复标注。
+
+如需在源码、标题栏、模组介绍或致谢中简短说明出处，可使用以下文字。随包仍需保留上述声明。
 
 > 基于 SableClevisLib，原作者 MIKOALOPEX。
-
-无论免费还是收费，分发本项目的副本或其实质性部分时，请保留 `Copyright (c) 2026 MIKOALOPEX` 和 MIT 许可声明。随包保留含作者信息的完整 `LICENSE` 即可，无需重复在界面署名。若只在标题栏等位置写了简短署名，仍需随包保留许可声明。
 
 主包、内嵌工具和 Javadoc 包都在 `META-INF/LICENSE` 中包含项目许可。Gradle Wrapper 使用[单独的 Apache 2.0 许可](../gradle/wrapper/LICENSE)。

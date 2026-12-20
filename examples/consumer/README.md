@@ -37,4 +37,4 @@ Match the file name to the build. Attach the corresponding `-javadoc.jar` in you
 
 Call `registerDoors` during mod setup and `openDoors` in each source and destination level before loading or creating doors. Run level operations on the server thread outside physics callbacks. Choose one implementation for each mechanism and replace the example owner and keys with your own. To persist declarations, call `openStore` once per server level before creating any constraints for that owner.
 
-[API guide](../../docs/API.md) · [License](../../LICENSE)
+[API guide](../../docs/en/API.md) · [中文 API 指南](../../docs/API.md) · [Attribution](../../docs/en/ARCHITECTURE.md#attribution-and-redistribution) · [License](../../LICENSE)

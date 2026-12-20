@@ -1,10 +1,14 @@
 # SableClevisLib 开发者接入指南
 
+简体中文 · [English](en/API.md)
+
 [接入](#接入) · [概念与单位](#概念与单位) · [生命周期](#生命周期) · [任务索引](#任务索引) · [约束组合](#约束组合) · [错误处理](#错误处理) · [兼容性](#兼容性)
 
 ## 接入
 
-把 SableClevisLib 主 JAR 放进模组项目的 `libs` 目录，命名为 `sableclevislib.jar`。在 Gradle 的 `dependencies` 中加入 `compileOnly files('libs/sableclevislib.jar')`，并配置 Sable 的编译依赖。完整配置见[示例工程](../examples/consumer/build.gradle)。运行时在游戏中安装 Sable 和本库。依赖本库的模组请在自己的 NeoForge 元数据中声明 `sableclevislib` 为必需依赖。
+以下示例直接调用 SableClevisLib 的 Java API。把主 JAR 放进模组项目的 `libs` 目录，命名为 `sableclevislib.jar`。在 Gradle 的 `dependencies` 中加入 `compileOnly files('libs/sableclevislib.jar')`，并配置 Sable 的编译依赖。完整配置见[示例工程](../examples/consumer/build.gradle)。运行这些示例时，游戏中需要安装 Sable 和本库。
+
+请按模组实际运行需要配置依赖。仅复用源码且可以独立运行时，无需将 `sableclevislib` 列为前置。若仅部分功能调用本库，可在检测到本库后再加载相应适配器。[来源署名](ARCHITECTURE.md#署名与再分发)与依赖配置相互独立。
 
 将同一版本的 `-javadoc.jar` 关联到 IDE，可以查看每个公开类型和方法的签名、参数单位、前置条件及异常。可直接编译的完整用法见 [Consumer.java](../examples/consumer/src/main/java/example/clevis/Consumer.java) 和[编译步骤](../examples/consumer/README.md)。示例没有注册模组或物品。下文的代码片段分别说明独立任务，请按需选用。
 
@@ -20,7 +24,7 @@
 | 概念 | 调用约定 |
 |---|---|
 | 物体与地面 | 物体用 Sable 子结构 UUID 标识。地面是静态世界，使用 `null` 作为物体 UUID。两端必须位于相同维度且不能是同一物体。 |
-| `Anchor` | 位置与单位四元数共同确定挂点。用 `local` 传入物体局部坐标，用 `ground` 传入世界坐标。`at` 接受存储方块位置。`world(level)` 在物体未加载时返回空的 `Optional`。 |
+| `Anchor` | 位置与单位四元数共同确定挂点。用 `local` 传入物体局部坐标，用 `ground` 传入世界坐标。`at` 接受存储空间中的方块坐标。`world(level)` 在物体未加载时返回空的 `Optional`。 |
 | `Mount` 与 `Joint` | 前者记录用户原始选点及安装方式。后者的 `a()`、`b()` 是求解用的两个挂点。共用支点时，第二个求解挂点由第一个挂点换算而来。 |
 | 长度与速度 | 距离用格，线速度用格每秒。角度默认用弧度，角速度用弧度每秒。`degrees` 方法和界面用度。 |
 | 时间 | 等待与重试参数以游戏刻计，正常速度下每秒 20 刻。物理回调传入本步的秒数，不要假定一步等于一刻。 |
@@ -79,7 +83,7 @@ var same = service.find(owner, uuid).orElseThrow();
 - `create` 要求键尚未被占用。`declare` 可创建或替换普通声明，修改已有记录可用 `ref.edit(j -> ...)`。临时吸附、尚未完成的焊接和独立禁碰有各自的修改限制。
 - 记录由维度、`owner` 和 `slot` 定位。自定义字符串不能为空或仅含空白，使用 `find(key)` 查找。需要通过蓝图复制时请用 UUID 键。
 - 原生约束可用 `NativeConstraints.key(namespace, uuid)` 建键，通过 `create`、`find` 和 `Link.remove` 管理。原生声明只在当前运行会话内存在。
-- `snapshot(predicate)` 固定的是本次命中的成员，条目本身仍会变化。`connected(bodyUUID)` 反查两端，请按调用方筛选后再管理。
+- `snapshot(predicate)` 固定的是本次命中的成员，条目本身仍会变化。`connected(bodyUUID)` 查找任一端连接到该物体的记录，请按调用方筛选后再管理。
 - 需要保留某一刻的约束参数时，在服务端线程、物理步之外调用 `JointSnapshot.capture(ref)`。快照包含当前绳长和独立禁碰批次。跨线程调用、维度服务已关闭或传入临时吸附时会抛出 `IllegalStateException`。
 
 ```java
@@ -285,7 +289,7 @@ ref.edit(Joint::resume);
 
 - `layers` 可直接使用上节的 X → Z 组合。独立工程另有 `Consumer.rotatingCarriage` 的三轴示例。同一逻辑记录保存路径、旋转和驱动，沿路径行程用 TX 控制。角度组按路径的独立旋转参考轴测量，先扣除按行程安排的姿态，旋转控制与行程使用不同原生句柄。
 - `withLayers` 在路径上同步放开组内轴、锁住组外轴。清空组时锁住三根旋转轴。移除正在驱动的轴前，先调用 `release(axis)`。切线旋转 `twist`、启用的独立旋转和角度组三者互斥，横向移动及按行程安排的动作可共存。路径编辑器把分段、参考轴与路径草稿一起提交，服务器按当前修订号校验。
-- XY、XZ、YX、YZ、ZX、ZY 分别表示前一轴带动后一轴。所有分支共用轴顺序，第三轴可以继续拆分区间。子段缺失表示该段下级保持零位，重开时树里保留空分支。普通单段未跨界时由工具沿用原生限位，不额外启用分段控制器。
+- XY、XZ、YX、YZ、ZX、ZY 分别表示前一轴带动后一轴。所有分支共用轴顺序，第三轴可以继续拆分区间。子段缺失表示该段下级保持零位，重开时树里保留空分支。单轴只有一段且未跨越 ±180° 接缝时由工具沿用原生限位，不额外启用分段控制器。
 - 保留原挂点顺序的有限直线滑轨可通过 `Joints.asTrack` 连同角度组和驱动转为路径。移动方向必须能固定到路径宿主。若 B 是地面且已有角度组，转换需要交换两端，会改变旋转顺序的含义，此时不自动转换。
 
 ### 路径上的移动与旋转
