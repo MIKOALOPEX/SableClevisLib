@@ -10,8 +10,7 @@ import java.util.Locale;
 /** Configure the creation gesture before returning to world picking. */
 final class ConnectionMenu implements ProbePanel.Sheet {
     private final ProbePanel panel;
-    static final List<Bench.Mode> CONNECTIONS =
-            List.of(Bench.Mode.CUSTOM, Bench.Mode.DISTANCE, Bench.Mode.SPRING);
+    static final List<Bench.Mode> CONNECTIONS = List.of(Bench.Mode.CUSTOM, Bench.Mode.DISTANCE);
     private Bench.Mode tab;
     private Bench.Mode connection = Bench.Mode.CUSTOM;
     private boolean secondWinch, keep, smooth, preserve;
@@ -25,8 +24,8 @@ final class ConnectionMenu implements ProbePanel.Sheet {
 
     public int extraHeight() {
         if (tab.welding() && alignmentPage) return 24;
-        if (tab == Bench.Mode.ROPE || (tab == Bench.Mode.CUSTOM && connection.twoPoints()))
-            return 0;
+        if (tab == Bench.Mode.ROPE
+                || (tab == Bench.Mode.CUSTOM && connection == Bench.Mode.DISTANCE)) return 0;
         if (tab == Bench.Mode.ATTRACT) return pullMode == Attraction.Mode.EXACT ? 33 : 0;
         return motion().extraHeight();
     }
@@ -96,7 +95,7 @@ final class ConnectionMenu implements ProbePanel.Sheet {
                                     panel.refreshEditor();
                                 });
                     });
-            if (connection.twoPoints()) return;
+            if (connection == Bench.Mode.DISTANCE) return;
         }
         if (tab == Bench.Mode.ATTRACT) {
             panel.button(
@@ -289,20 +288,7 @@ final class ConnectionMenu implements ProbePanel.Sheet {
                         panel.refreshEditor();
                     });
         }
-        panel.button(
-                8,
-                180 + extraHeight(),
-                92,
-                Text.get("sableclevistest.connection_menu.collapse"),
-                true,
-                panel::done);
-        panel.button(
-                104,
-                180 + extraHeight(),
-                192,
-                Text.get("sableclevistest.connection_menu.start_picking"),
-                true,
-                this::start);
+        panel.pickingButtons(180 + extraHeight(), this::start);
     }
 
     String command() {
@@ -361,7 +347,7 @@ final class ConnectionMenu implements ProbePanel.Sheet {
     }
 
     public String hint() {
-        if (tab == Bench.Mode.CUSTOM && connection.twoPoints())
+        if (tab == Bench.Mode.CUSTOM && connection == Bench.Mode.DISTANCE)
             return Text.get("sableclevistest.connection_menu.right_click_two_anchors_in_order");
         if (tab.custom()) return steps();
         if (tab != Bench.Mode.ATTRACT) return ProbePanel.Sheet.super.hint();
@@ -405,35 +391,25 @@ final class ConnectionMenu implements ProbePanel.Sheet {
                             0xFFDDDDDD);
                 return;
             }
-            if (tab == Bench.Mode.CUSTOM && connection.twoPoints()) {
-                boolean distance = connection == Bench.Mode.DISTANCE;
+            if (tab == Bench.Mode.CUSTOM && connection == Bench.Mode.DISTANCE) {
                 panel.caption(
                         g,
-                        distance
-                                ? Text.get(
-                                        "sableclevistest.connection_menu.keeps_the_distance_between_the_two")
-                                : Text.get(
-                                        "sableclevistest.connection_menu.the_anchors_can_stretch_compress_and"),
+                        Text.get(
+                                "sableclevistest.connection_menu.keeps_the_distance_between_the_two"),
                         9,
                         107,
                         0xFFFFFFFF);
                 panel.caption(
                         g,
-                        distance
-                                ? Text.get(
-                                        "sableclevistest.connection_menu.keeps_the_distance_at_selection_by")
-                                : Text.get(
-                                        "sableclevistest.connection_menu.the_distance_at_selection_is_the"),
+                        Text.get(
+                                "sableclevistest.connection_menu.keeps_the_distance_at_selection_by"),
                         9,
                         126,
                         0xFFDDDDDD);
                 panel.caption(
                         g,
-                        distance
-                                ? Text.get(
-                                        "sableclevistest.connection_menu.adjust_in_manage_single_distance_range")
-                                : Text.get(
-                                        "sableclevistest.connection_menu.adjust_in_manage_single_spring_parameters"),
+                        Text.get(
+                                "sableclevistest.connection_menu.adjust_in_manage_single_distance_range"),
                         9,
                         149,
                         0xFFDDDDDD);

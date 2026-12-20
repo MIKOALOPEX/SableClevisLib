@@ -12,16 +12,37 @@ import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 
-/** Immutable degrees of freedom and controllers shared by edits that only change installation. */
+/**
+ * Immutable degrees of freedom and controllers shared by edits that only change installation.
+ * Collections are copied into unmodifiable sets and maps. Cross-field compatibility is validated
+ * when the motion is placed in a Joint.
+ *
+ * @param locked locked axes, not null
+ * @param limits inclusive ranges in blocks or radians, not null
+ * @param drives motors keyed by axis, not null
+ * @param guide optional travel controller, or null
+ * @param layers optional angle group, or null
+ */
 public record JointMotion(
         Set<Axis> locked,
         Map<Axis, Range> limits,
         Map<Axis, Drive> drives,
         Guide guide,
         RotationLayers layers) {
+    /** Motion with no locked axes, limits, drives, guide or angle group. */
     public static final JointMotion FREE =
             new JointMotion(Set.of(), Map.of(), Map.of(), null, null);
 
+    /**
+     * Create motion settings and copy the collections into unmodifiable sets and maps.
+     *
+     * @param locked locked axes, not null and without null elements
+     * @param limits inclusive ranges keyed by axis, not null and without null keys or values
+     * @param drives motors keyed by axis, not null and without null keys or values
+     * @param guide optional travel controller, or null
+     * @param layers optional angle group, or null
+     * @throws NullPointerException if a required collection is null or contains null
+     */
     public JointMotion {
         locked = Set.copyOf(locked);
         limits = Map.copyOf(limits);

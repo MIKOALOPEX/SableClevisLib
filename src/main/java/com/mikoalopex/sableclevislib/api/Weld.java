@@ -16,29 +16,88 @@ import org.joml.Vector3d;
 import java.util.Objects;
 import java.util.function.BiFunction;
 
-/** One-time alignment. Only the resulting joint is saved after attachment. */
+/**
+ * Settings for a one-time alignment of a moving body to a base anchor. Only the resulting joint is
+ * saved after attachment. Angles are radians and tick values are game ticks.
+ *
+ * @param orientation how the moving side is oriented relative to the base
+ * @param twistRadians extra rotation around the base outward X normal in radians, zero for {@link
+ *     Orientation#KEEP_ROTATION}
+ * @param ticks nonnegative movement ticks, zero moves the moving body in one step
+ * @param resetMovingVelocity whether to reset the moving body's velocity after movement and when
+ *     alignment is verified
+ * @param timeoutTicks nonnegative loaded verification ticks after the approach, zero waits without
+ *     a timeout
+ */
 public record Weld(
         Orientation orientation,
         double twistRadians,
         int ticks,
         boolean resetMovingVelocity,
         int timeoutTicks) {
+    /**
+     * Creates weld settings without a verification timeout.
+     *
+     * @param orientation how the moving side is oriented relative to the base
+     * @param twistRadians extra rotation around the base outward X normal in radians
+     * @param ticks nonnegative movement ticks, zero moves the moving body in one step
+     * @param resetMovingVelocity whether to reset the moving body's velocity after movement and
+     *     when alignment is verified
+     * @throws NullPointerException if {@code orientation} is null
+     * @throws IllegalArgumentException if {@code twistRadians} is not finite, {@code ticks} is
+     *     negative, or {@code KEEP_ROTATION} has a nonzero twist
+     */
     public Weld(
             Orientation orientation, double twistRadians, int ticks, boolean resetMovingVelocity) {
         this(orientation, twistRadians, ticks, resetMovingVelocity, 0);
     }
 
+    /**
+     * Creates weld settings that reset the moving body's velocity and have no verification timeout.
+     *
+     * @param orientation how the moving side is oriented relative to the base
+     * @param twistRadians extra rotation around the base outward X normal in radians
+     * @param ticks nonnegative movement ticks, zero moves the moving body in one step
+     * @throws NullPointerException if {@code orientation} is null
+     * @throws IllegalArgumentException if {@code twistRadians} is not finite, {@code ticks} is
+     *     negative, or {@code KEEP_ROTATION} has a nonzero twist
+     */
     public Weld(Orientation orientation, double twistRadians, int ticks) {
         this(orientation, twistRadians, ticks, true);
     }
 
+    /** Orientation applied to the moving side during a weld. */
     public enum Orientation {
+        /** Mate the picked faces with their outward X normals opposite. */
         MATCH_FACES,
+        /**
+         * Preserve the moving body's orientation and move only its picked point to the base point.
+         * Face normals are ignored.
+         */
         KEEP_ROTATION
     }
 
+    /**
+     * Default settings with face matching, zero twist, immediate movement, velocity reset, and no
+     * verification timeout.
+     */
     public static final Weld DEFAULT = new Weld(Orientation.MATCH_FACES, 0, 0);
 
+    /**
+     * Creates validated weld settings.
+     *
+     * @param orientation how the moving side is oriented relative to the base
+     * @param twistRadians extra rotation around the base outward X normal in radians, zero for
+     *     {@link Orientation#KEEP_ROTATION}
+     * @param ticks nonnegative movement ticks, zero moves the moving body in one step
+     * @param resetMovingVelocity whether to reset the moving body's velocity after movement and
+     *     when alignment is verified
+     * @param timeoutTicks nonnegative loaded verification ticks after the approach, zero waits
+     *     without a timeout
+     * @throws NullPointerException if {@code orientation} is null
+     * @throws IllegalArgumentException if {@code twistRadians} is not finite, {@code ticks} or
+     *     {@code timeoutTicks} is negative, or {@code KEEP_ROTATION} has a nonzero twist
+     */
     public Weld {
         Objects.requireNonNull(orientation);
         if (!Double.isFinite(twistRadians) || ticks < 0 || timeoutTicks < 0)
@@ -51,14 +110,37 @@ public record Weld(
     }
 
     /**
-     * Loaded verification ticks after the approach. Zero keeps the temporary lock until aligned or
-     * cancelled.
+     * Returns a copy with a verification timeout after the approach. A positive value limits loaded
+     * verification ticks. Zero keeps the temporary lock until aligned or cancelled.
+     *
+     * @param timeoutTicks nonnegative verification tick limit
+     * @return copy with the supplied timeout
+     * @throws IllegalArgumentException if {@code timeoutTicks} is negative
      */
     public Weld withTimeout(int timeoutTicks) {
         return new Weld(orientation, twistRadians, ticks, resetMovingVelocity, timeoutTicks);
     }
 
-    /** The X axes of the two pick frames are the respective outward normals. */
+    /**
+     * Plans the fixed alignment joint from two anchors. The base is stationary and the moving
+     * anchor identifies the body to align. For {@link Orientation#MATCH_FACES}, the picked faces
+     * are mated with their outward X normals opposite and the configured twist. For {@link
+     * Orientation#KEEP_ROTATION}, the moving point is placed on the base point while the moving
+     * orientation is preserved and face normals are ignored.
+     *
+     * <p>The result is a fixed joint with contacts disabled, using the base anchor and the final
+     * moving-side anchor. The original moving pick is retained in the mount. This method builds a
+     * request and does not move either body. Live body poses are read on the server thread.
+     *
+     * @param level server level that contains the anchors
+     * @param base stationary base anchor
+     * @param moving moving-side anchor, must not be a ground anchor
+     * @return fixed joint request carrying this weld's mount
+     * @throws NullPointerException if {@code level}, {@code base}, or {@code moving} is null
+     * @throws IllegalArgumentException if {@code moving} is a ground anchor, the level dimension
+     *     differs from the anchor dimension, or both anchors refer to the same body
+     * @throws IllegalStateException if the base or moving body is not loaded or is removed
+     */
     public Joint plan(ServerLevel level, Anchor base, Anchor moving) {
         return plan(level, base, moving, (a, b) -> Joints.fixed(a, b).contacts(false));
     }
@@ -106,12 +188,33 @@ public record Weld(
         return result.mounted(new Mount(base, pick, method));
     }
 
-    /** Solver frame for face mating. The picked X axes point outwards. */
+    /**
+     * Returns the moving-side orientation for face mating. The picked X axes are the outward face
+     * normals. The normals are mated opposite each other, with the configured twist around the base
+     * normal.
+     *
+     * @param base base-side anchor
+     * @param moving moving-side anchor
+     * @return unit quaternion for the moving attachment frame
+     * @throws NullPointerException if {@code base} or {@code moving} is null
+     */
     public Quaterniond faceFrame(Anchor base, Anchor moving) {
         return faceFrame(base.frame(), moving.frame(), twistRadians);
     }
 
-    /** Compute the moving attachment frame from the two local picks, before moving either body. */
+    /**
+     * Computes the moving attachment frame from two local pick orientations before moving either
+     * body. The positive X axes are treated as outward face normals and are mated opposite each
+     * other, with the twist applied around the base normal. The input rotations are expected to be
+     * unit quaternions.
+     *
+     * @param base base-side local rotation quaternion
+     * @param moving moving-side local rotation quaternion
+     * @param twistRadians extra rotation around the base outward X normal in radians
+     * @return unit quaternion for the moving attachment frame
+     * @throws NullPointerException if {@code base} or {@code moving} is null
+     * @throws IllegalArgumentException if {@code twistRadians} is not finite
+     */
     public static Quaterniond faceFrame(
             Quaterniondc base, Quaterniondc moving, double twistRadians) {
         if (!Double.isFinite(twistRadians))

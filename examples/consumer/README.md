@@ -4,15 +4,28 @@
 
 ## Compile the example
 
-1. Install JDK 21. Place the SableClevisLib JAR at `examples/consumer/libs/sableclevislib.jar`.
+1. Install JDK 21. Place the main SableClevisLib JAR at `examples/consumer/libs/sableclevislib.jar`.
 2. From the repository root, run `./gradlew -p examples/consumer compileJava` or `.\gradlew.bat -p examples/consumer compileJava` on Windows.
 
 To keep the JAR elsewhere, pass `-PclevisJar=path/to/library.jar`. Relative paths start in `examples/consumer/`.
+
+For a source checkout, run these commands from the repository root with JDK 21. On Windows, use `gradlew.bat` in place of `./gradlew`.
+
+```sh
+./gradlew :assemble
+./gradlew -p examples/consumer compileJava -PclevisJar=../../build/libs/sableclevislib-0.1.0.jar
+```
+
+Match the file name to the build. Attach the corresponding `-javadoc.jar` in your IDE. Only the main JAR belongs on the compile classpath or in the game.
 
 ## Choose an example
 
 | Method | What it does |
 | --- | --- |
+| `groundHinge` | Selects a loaded body by UUID and pivots it at a world point |
+| `openStore`, `watch`, `adjust`, `remove` | Persists the carriage, observes failures, changes travel and removes it |
+| `registerDoors`, `openDoors`, `door`, `removeDoor` | Opts a separate owner into blueprint copying and tracks the original by UUID |
+| `spring` | Adds a spring with a specified rest length |
 | `attach` | Joins two bodies at a shared pivot and allows rotation and limited travel along X |
 | `raw` | Configures a native Sable joint using pre-aligned local frames |
 | `limitedWeld` | Aligns the selected faces and drives a rotation inside a limited range |
@@ -22,6 +35,6 @@ To keep the JAR elsewhere, pass `-PclevisJar=path/to/library.jar`. Relative path
 | `alignFaces`, `attract` | Pulls two anchors together temporarily |
 | `cable`, `slide` | Creates a rope and transfers length between ropes sharing a winch point |
 
-Call these methods on the server thread. Choose one implementation for each mechanism and replace the example owner and keys with your own. To persist declarations, call `openStore` once per server level before creating any constraints for that owner.
+Call `registerDoors` during mod setup and `openDoors` in each source and destination level before loading or creating doors. Run level operations on the server thread outside physics callbacks. Choose one implementation for each mechanism and replace the example owner and keys with your own. To persist declarations, call `openStore` once per server level before creating any constraints for that owner.
 
 [API guide](../../docs/API.md) · [License](../../LICENSE)

@@ -6,7 +6,10 @@ plugins {
 group = 'com.mikoalopex'
 version = mod_version
 base.archivesName = mod_id
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withJavadocJar()
+}
 
 allprojects {
     tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
@@ -21,11 +24,44 @@ evaluationDependsOn(':clevisprobe')
 def probe = project(':clevisprobe')
 def sableArtifact = "dev.ryanhcode.sable:sable-neoforge-${minecraft_version}:${sable_compile_version}"
 
+sourceSets {
+    compat {
+        java.srcDir 'compat/src/main/java'
+        resources.srcDir 'compat/src/main/resources'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+jar { from sourceSets.compat.output }
+
+// Publish the developer contract without the game adapters or the embedded tools.
+tasks.named('javadoc', Javadoc) {
+    title = "SableClevisLib ${project.version} API"
+    setSource(files(
+            sourceSets.main.allJava.matching {
+                include '**/sableclevislib/api/**', '**/sableclevislib/core/**'
+            },
+            sourceSets.compat.allJava.matching {
+                include '**/compat/BlueprintOwners.java', '**/compat/package-info.java'
+            }))
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    options.locale = 'en'
+    options.jFlags '-Duser.language=en', '-Duser.country=US'
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+    options.memberLevel = JavadocMemberLevel.PROTECTED
+    options.noTimestamp = true
+    options.addBooleanOption('Xdoclint:all', true)
+    options.addBooleanOption('Werror', true)
+}
+
 neoForge {
     version = project.neo_version
     mods {
         "${mod_id}" {
             sourceSet sourceSets.main
+            sourceSet sourceSets.compat
         }
         sableclevistest {
             sourceSet probe.sourceSets.main
@@ -59,6 +95,17 @@ configurations {
 
 repositories {
     exclusiveContent {
+        forRepository { maven { url = 'https://maven.createmod.net' } }
+        filter {
+            includeGroup 'com.simibubi.create'
+            includeGroup 'net.createmod.ponder'
+        }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+        filter { includeModule 'maven.modrinth', 'hNGBYvQN' }
+    }
+    exclusiveContent {
         forRepository { mavenCentral() }
         filter { includeGroup 'com.google.googlejavaformat' }
     }
@@ -78,6 +125,14 @@ repositories {
 dependencies {
     compileOnly(sableArtifact) { transitive = false }
     compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:1.6.0") { transitive = false }
+    compatCompileOnly("com.simibubi.create:create-${minecraft_version}:6.0.10-280:slim") { transitive = false }
+    compatCompileOnly("net.createmod.ponder:ponder-neoforge:1.0.82+mc${minecraft_version}") { transitive = false }
+    // Photomancy is available only to the optional blueprint integration.
+    if (providers.gradleProperty('photomancyJar').isPresent()) {
+        compatCompileOnly files(providers.gradleProperty('photomancyJar').get())
+    } else {
+        compatCompileOnly('maven.modrinth:hNGBYvQN:hwxjOCxE') { transitive = false }
+    }
     jarJar project(':clevisprobe')
 
     gameMods(sableArtifact) { transitive = false }
@@ -88,7 +143,7 @@ dependencies {
 // Include dependencies in the development launcher without exporting them to consumers.
 configurations.runtimeClasspath.extendsFrom(configurations.gameMods)
 
-def javaSources = files(sourceSets.main.allJava, probe.sourceSets.main.allJava,
+def javaSources = files(sourceSets.main.allJava, sourceSets.compat.allJava, probe.sourceSets.main.allJava,
         probe.sourceSets.client.allJava, fileTree('examples/consumer/src/main/java') { include '**/*.java' })
 
 ['formatJava', 'checkJavaFormat'].each { taskName ->

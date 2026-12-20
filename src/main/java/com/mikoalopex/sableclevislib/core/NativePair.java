@@ -30,10 +30,20 @@ public final class NativePair implements AutoCloseable {
         this.second = second;
     }
 
+    /**
+     * Reads the first resolved endpoint.
+     *
+     * @return first body or null for ground
+     */
     public ServerSubLevel first() {
         return first;
     }
 
+    /**
+     * Reads the second resolved endpoint.
+     *
+     * @return second body or null for ground
+     */
     public ServerSubLevel second() {
         return second;
     }
@@ -46,12 +56,27 @@ public final class NativePair implements AutoCloseable {
                 : null;
     }
 
+    /**
+     * Tests resolution in the supplied scene without creating a pair.
+     *
+     * @param container current server body container
+     * @param id body UUID or null for ground
+     * @return true for ground or a loaded body that has not been removed
+     */
     public static boolean present(ServerSubLevelContainer container, UUID id) {
         return id == null || resolve(container, id) != null;
     }
 
     /**
-     * Null endpoint means ground. A missing body returns null, never an implicit ground attachment.
+     * Resolves both endpoints without creating any constraints. A missing body does not fall back
+     * to ground.
+     *
+     * @param container current server container with a live physics system
+     * @param a first UUID or null for ground
+     * @param b distinct second UUID or null for ground
+     * @return an empty pair or null if a requested body is absent
+     * @throws IllegalArgumentException if the endpoints are equal, including two ground endpoints
+     * @throws NullPointerException if the container or required physics system is missing
      */
     public static NativePair open(ServerSubLevelContainer container, UUID a, UUID b) {
         if (Objects.equals(a, b))
@@ -69,13 +94,27 @@ public final class NativePair implements AutoCloseable {
                 && (second == null || !second.isRemoved());
     }
 
+    /**
+     * Checks the scene, both endpoints and all owned handles.
+     *
+     * @return true if the pair is open and all resources are still valid
+     */
     public boolean valid() {
         if (!live()) return false;
         for (int i = 0; i < handles.size(); i++) if (!handles.get(i).isValid()) return false;
         return true;
     }
 
-    /** Add a native constraint. The caller supplies the finished frames and axes. */
+    /**
+     * Adds a constraint at a safe tick boundary. The pair owns its handle until close or scene
+     * loss.
+     *
+     * @param <T> native handle type
+     * @param configuration finished local frames, axes and native parameters
+     * @return the borrowed live handle
+     * @throws NullPointerException if the configuration is null
+     * @throws IllegalStateException if the pair is inactive or Sable returns no valid handle
+     */
     public <T extends PhysicsConstraintHandle> T add(
             PhysicsConstraintConfiguration<T> configuration) {
         if (!live()) throw Diagnostic.state("inactive_pair", "Inactive pair");
@@ -88,6 +127,11 @@ public final class NativePair implements AutoCloseable {
         return handle;
     }
 
+    /**
+     * Wakes both non-ground bodies in the physics pipeline.
+     *
+     * @throws IllegalStateException if the pair is inactive
+     */
     public void wake() {
         if (!live()) throw Diagnostic.state("inactive_pair", "Inactive pair");
         var pipeline = scene.getPipeline();
@@ -95,6 +139,12 @@ public final class NativePair implements AutoCloseable {
         if (second != null) pipeline.wakeUp(second);
     }
 
+    /**
+     * Closes the pair once and releases valid handles in reverse order if the scene is still
+     * current.
+     *
+     * @throws RuntimeException if native cleanup fails, with later failures suppressed
+     */
     @Override
     public void close() {
         if (closed) return;

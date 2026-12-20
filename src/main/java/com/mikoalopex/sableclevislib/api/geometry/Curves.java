@@ -10,20 +10,45 @@ import org.joml.Vector3dc;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Authoring only. The result contains ordinary editable spans, including exact endpoints. */
+/**
+ * Authoring helpers for building editable path definitions. Coordinates and widths use blocks in
+ * the host anchor frame. Results contain ordinary editable spans with exact requested endpoints.
+ */
 public final class Curves {
     private Curves() {}
 
+    /** Curve families available for authoring. */
     public enum Shape {
+        /** Straight line between the endpoints. */
         LINE,
+        /** Circular arc whose midpoint is offset from the chord. */
         ARC,
+        /** Cubic Bezier span with an offset second control point. */
         BEZIER,
+        /** Parabolic bend whose midpoint is offset from the chord. */
         PARABOLA,
+        /** Cubic S-curve with peak displacement on each side of the chord. */
         S_CURVE,
+        /** Periodic wave around the chord with the given amplitude and turns. */
         WAVE,
+        /** Circular helix around a chord-parallel axis with the given radius and turns. */
         HELIX
     }
 
+    /**
+     * Builds an open path with one turn and a default bend. The bend direction is horizontal and
+     * perpendicular to the chord, falling back to local positive x when the chord is vertical. The
+     * default width is one quarter of the chord length in blocks, raised to 0.25 blocks for ARC and
+     * BEZIER.
+     *
+     * @param shape curve family
+     * @param start start point in blocks
+     * @param end end point in blocks
+     * @return an open path with exact endpoints
+     * @throws NullPointerException if any argument is null
+     * @throws IllegalArgumentException if the endpoints are less than 1e-5 blocks apart or
+     *     generated points exceed the supported coordinate bounds
+     */
     public static PathDefinition between(Shape shape, Point start, Point end) {
         var delta = end.vector().sub(start.vector());
         var side = new Vector3d(delta).cross(0, 1, 0);
@@ -34,10 +59,28 @@ public final class Curves {
     }
 
     /**
-     * The component of direction perpendicular to the chord defines the bend. Width is the midpoint
-     * offset for a parabola or arc, control offset for BEZIER, peak displacement for S_CURVE/WAVE,
-     * and radius for HELIX. WAVE and HELIX use four cubic spans per turn. Reverse the bend by
-     * negating direction.
+     * Builds an open path for a curve family. The component of {@code direction} perpendicular to
+     * the chord selects the bend side and its length is ignored. The width meaning depends on the
+     * shape. It is the midpoint offset for ARC and PARABOLA, the perpendicular offset of the second
+     * control point for BEZIER, the peak displacement on each side for S_CURVE, the wave amplitude
+     * for WAVE, and the helix radius for HELIX. WAVE and HELIX use four cubic spans per turn.
+     * Negating {@code direction} moves the bend to the other side of the chord.
+     *
+     * @param shape curve family
+     * @param start start point in blocks
+     * @param end end point in blocks
+     * @param direction direction whose perpendicular component selects the bend side, ignored for
+     *     LINE
+     * @param width positive finite bend width in blocks, ignored for LINE
+     * @param turns 1 through 8 for WAVE and HELIX, exactly 1 for every other shape
+     * @return an open path with exact endpoints and one span per non-periodic curve or four spans
+     *     per turn for periodic curves
+     * @throws NullPointerException if {@code shape}, {@code start}, {@code end}, or a required
+     *     {@code direction} is null
+     * @throws IllegalArgumentException if the endpoints are less than 1e-5 blocks apart, {@code
+     *     turns} is out of range, the direction is non-finite or parallel to the chord for a
+     *     non-LINE shape, the width is not positive and finite for a non-LINE shape, or generated
+     *     points exceed the supported coordinate bounds
      */
     public static PathDefinition between(
             Shape shape, Point start, Point end, Vector3dc direction, double width, int turns) {

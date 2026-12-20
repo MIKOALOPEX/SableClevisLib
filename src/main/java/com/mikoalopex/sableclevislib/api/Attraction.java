@@ -12,8 +12,23 @@ import org.joml.Vector3d;
 import java.util.Objects;
 
 /**
- * Temporary pull. FACE aligns the outward X normals in opposite directions, leaving twist free.
- * Times are game ticks. A zero force cap means uncapped.
+ * Temporary pull settings for two anchors. FACE aligns the outward X normals in opposite directions
+ * and leaves twist free. Times are game ticks, distances and tolerance are blocks, and angles are
+ * radians. Stiffness, damping, and force cap use the native joint solver units. A zero force cap
+ * means uncapped.
+ *
+ * @param approachTicks nonnegative game ticks over which the commanded separation reaches zero
+ * @param maxDistance positive maximum anchor separation in blocks
+ * @param holdTicks nonnegative game ticks to hold after arrival, zero removes the pull at arrival
+ * @param stiffness positive linear pull stiffness in solver units
+ * @param damping nonnegative linear pull damping in solver units
+ * @param forceCap nonnegative linear drive force cap in solver units, zero means uncapped
+ * @param timeoutTicks total lifetime in game ticks, at least 1
+ * @param tolerance positive arrival distance tolerance in blocks
+ * @param contacts whether temporary joints keep collisions between the bodies enabled
+ * @param mode pull and alignment mode
+ * @param twistRadians extra rotation around anchor A's outward X normal in radians, allowed only
+ *     for {@link Mode#EXACT}
  */
 public record Attraction(
         int approachTicks,
@@ -27,14 +42,45 @@ public record Attraction(
         boolean contacts,
         Mode mode,
         double twistRadians) {
+    /** Pull and alignment mode. */
     public enum Mode {
+        /**
+         * Control only the distance between the points, pulling it to zero. Orientation stays free.
+         */
         POINT,
+        /**
+         * Pull the points together while aligning the outward X normals opposite within 2 degrees,
+         * leaving twist around the normal free. Arrival requires the distance and facing
+         * tolerances.
+         */
         FACE,
+        /**
+         * Pull the points together and align the full orientation to the face-weld mating frame,
+         * with the configured twist around A's outward normal. Arrival requires the distance
+         * tolerance and an orientation error of at most 0.5 degrees. A positive hold keeps the
+         * reached pose with a temporary fixed joint.
+         */
         EXACT
     }
 
     private static final double EXACT_DOT = Math.cos(Math.toRadians(.5) / 2);
 
+    /**
+     * Creates attraction settings with the supplied mode and zero twist.
+     *
+     * @param approachTicks nonnegative game ticks over which the commanded separation reaches zero
+     * @param maxDistance positive maximum anchor separation in blocks
+     * @param holdTicks nonnegative game ticks to hold after arrival
+     * @param stiffness positive linear pull stiffness in solver units
+     * @param damping nonnegative linear pull damping in solver units
+     * @param forceCap nonnegative linear drive force cap in solver units, zero means uncapped
+     * @param timeoutTicks total lifetime in game ticks, at least 1
+     * @param tolerance positive arrival distance tolerance in blocks
+     * @param contacts whether temporary joints keep collisions between the bodies enabled
+     * @param mode pull and alignment mode
+     * @throws NullPointerException if {@code mode} is null
+     * @throws IllegalArgumentException if any setting is rejected by the canonical constructor
+     */
     public Attraction(
             int approachTicks,
             double maxDistance,
@@ -61,8 +107,13 @@ public record Attraction(
     }
 
     /**
-     * Use face centres as anchors. Zero lines up square block edges; twist is around A's outward
-     * normal.
+     * Returns a copy in exact face mating mode with the supplied twist. Use face centers as
+     * anchors. Zero twist lines up square block edges, and the twist rotates around anchor A's
+     * outward normal.
+     *
+     * @param twistRadians extra rotation around anchor A's outward normal in radians, finite
+     * @return copy in {@link Mode#EXACT} with the supplied twist
+     * @throws IllegalArgumentException if {@code twistRadians} is not finite
      */
     public Attraction exact(double twistRadians) {
         return new Attraction(
@@ -79,14 +130,43 @@ public record Attraction(
                 twistRadians);
     }
 
+    /**
+     * Computes anchor B's attachment frame for face mating. Anchor A's outward X normal is the
+     * mating normal, and the configured twist is applied around it.
+     *
+     * @param a base anchor whose local positive X axis points outward
+     * @param b moving anchor whose local positive X axis points outward
+     * @return unit quaternion for B's attachment frame
+     * @throws NullPointerException if {@code a} or {@code b} is null
+     */
     public Quaterniond matingFrame(Anchor a, Anchor b) {
         return new Weld(Weld.Orientation.MATCH_FACES, twistRadians, 0).faceFrame(a, b);
     }
 
     private static final double FACING_DOT = -Math.cos(Math.toRadians(2));
+
+    /**
+     * Default settings with point mode, a 20-tick approach, a maximum distance of 16 blocks, a
+     * 40-tick hold, stiffness 1000, damping 60, a force cap of 5000, a 200-tick timeout, a
+     * tolerance of 0.0625 blocks, and contacts disabled.
+     */
     public static final Attraction DEFAULT =
             new Attraction(20, 16, 40, 1000, 60, 5000, 200, 0.0625, false);
 
+    /**
+     * Creates attraction settings in {@link Mode#POINT} with zero twist.
+     *
+     * @param approachTicks nonnegative game ticks over which the commanded separation reaches zero
+     * @param maxDistance positive maximum anchor separation in blocks
+     * @param holdTicks nonnegative game ticks to hold after arrival
+     * @param stiffness positive linear pull stiffness in solver units
+     * @param damping nonnegative linear pull damping in solver units
+     * @param forceCap nonnegative linear drive force cap in solver units, zero means uncapped
+     * @param timeoutTicks total lifetime in game ticks, at least 1
+     * @param tolerance positive arrival distance tolerance in blocks
+     * @param contacts whether temporary joints keep collisions between the bodies enabled
+     * @throws IllegalArgumentException if any setting is rejected by the canonical constructor
+     */
     public Attraction(
             int approachTicks,
             double maxDistance,
@@ -110,7 +190,14 @@ public record Attraction(
                 Mode.POINT);
     }
 
-    /** Keeping the same mode preserves twist. Leaving exact alignment clears it. */
+    /**
+     * Returns a copy with the requested mode. Keeping the same mode preserves twist. Leaving exact
+     * alignment clears the twist to zero.
+     *
+     * @param mode new pull and alignment mode
+     * @return this when the mode is unchanged, otherwise a copy with the mode and zero twist
+     * @throws NullPointerException if {@code mode} is null
+     */
     public Attraction withMode(Mode mode) {
         if (mode == this.mode) return this;
         return new Attraction(
@@ -126,6 +213,28 @@ public record Attraction(
                 mode);
     }
 
+    /**
+     * Creates validated attraction settings.
+     *
+     * @param approachTicks nonnegative game ticks over which the commanded separation reaches zero
+     * @param maxDistance positive maximum anchor separation in blocks
+     * @param holdTicks nonnegative game ticks to hold after arrival
+     * @param stiffness positive linear pull stiffness in solver units
+     * @param damping nonnegative linear pull damping in solver units
+     * @param forceCap nonnegative linear drive force cap in solver units, zero means uncapped
+     * @param timeoutTicks total lifetime in game ticks, at least 1
+     * @param tolerance positive arrival distance tolerance in blocks
+     * @param contacts whether temporary joints keep collisions between the bodies enabled
+     * @param mode pull and alignment mode
+     * @param twistRadians extra rotation around anchor A's outward X normal in radians, allowed
+     *     only for {@link Mode#EXACT}
+     * @throws NullPointerException if {@code mode} is null
+     * @throws IllegalArgumentException if {@code twistRadians} is not finite or is nonzero outside
+     *     {@link Mode#EXACT}, if {@code approachTicks} or {@code holdTicks} is negative, if {@code
+     *     timeoutTicks} is less than {@code 1}, if a numeric setting or its sum is not finite, if
+     *     {@code maxDistance}, {@code stiffness}, or {@code tolerance} is not positive, or if
+     *     {@code damping} or {@code forceCap} is negative
+     */
     public Attraction {
         Objects.requireNonNull(mode);
         if (!Double.isFinite(twistRadians) || (mode != Mode.EXACT && twistRadians != 0))

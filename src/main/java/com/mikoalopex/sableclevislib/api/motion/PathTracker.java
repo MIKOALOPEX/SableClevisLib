@@ -12,6 +12,14 @@ import org.joml.Vector3d;
  * A follower may travel beside the centreline. Carry its lateral coordinates forward in the moving
  * frame instead of snapping to the nearest bend. All state belongs to one live follower, never to
  * the shared rail.
+ *
+ * <p>On a cold start the tracker can choose another path normal when the nearest one does not fit
+ * the locked transverse coordinate or the configured lateral limit. Positions and distances use
+ * blocks in the path's host frame. Transverse axes come from the path's freedom settings and an
+ * optional {@link LateralFrame}.
+ *
+ * <p>Instances are mutable and not thread-safe. The cursor returned by {@link #update} is borrowed,
+ * while {@link #snapshot} returns independent copies.
  */
 public final class PathTracker {
     private final RailPath path;
@@ -28,10 +36,22 @@ public final class PathTracker {
     private final Vector3d chordStart = new Vector3d(), chordEnd = new Vector3d();
     private double best, error;
 
+    /**
+     * Returns the distance in blocks between the last follower position and its tracked centerline
+     * point. The value is zero before the first update.
+     *
+     * @return deviation in blocks
+     */
     public double deviation() {
         return deviation;
     }
 
+    /**
+     * Returns an independent sample of the current cursor and deviation. The point and tangent are
+     * copied, so later updates do not change the returned sample.
+     *
+     * @return a new sample with the current travel distance, point, tangent, and deviation
+     */
     public RailPath.Sample snapshot() {
         return new RailPath.Sample(
                 cursor.distance(),
@@ -40,10 +60,25 @@ public final class PathTracker {
                 deviation);
     }
 
+    /**
+     * Creates a tracker without a lateral frame. Transverse offsets use tangent-based axes.
+     *
+     * @param path compiled rail path
+     * @throws NullPointerException if {@code path} is null
+     */
     public PathTracker(RailPath path) {
         this(path, null);
     }
 
+    /**
+     * Creates a tracker for one follower. The path settings determine which transverse coordinates
+     * are free and which lateral limit applies. The optional lateral frame supplies the reference
+     * axes for carried offsets and should describe the same path when supplied.
+     *
+     * @param path compiled rail path
+     * @param lateral lateral frame for this follower, or {@code null} to use tangent-based axes
+     * @throws NullPointerException if {@code path} is null
+     */
     public PathTracker(RailPath path, LateralFrame lateral) {
         this.path = path;
         this.lateral = lateral;
@@ -60,7 +95,22 @@ public final class PathTracker {
         lateralLimit = limit;
     }
 
-    /** Borrowed cursor. A finite seed applies only on the first update. */
+    /**
+     * Projects a follower position and returns the borrowed cursor. A finite seed applies only on
+     * the first update. On the first update a finite {@code initial} places the cursor at that
+     * travel coordinate, while a non-finite value selects a projection. The seed is ignored on
+     * later updates. With enabled transverse freedoms, the previous lateral offset is carried in
+     * the moving frame, and movement confined to enabled transverse axes does not advance travel.
+     * Without transverse freedoms, the cursor follows the nearest projection from the previous
+     * travel coordinate. Calling again with the same position returns the cursor unchanged.
+     *
+     * @param local follower position in the path's host frame, in blocks
+     * @param initial initial travel coordinate in blocks, or a non-finite value to project, used
+     *     only on the first update
+     * @return the tracker's borrowed cursor, overwritten by the next update
+     * @throws IllegalArgumentException if any component of {@code local} is not finite
+     * @throws NullPointerException if {@code local} is null
+     */
     public RailPath.Cursor update(Vector3d local, double initial) {
         if (!local.isFinite())
             throw Diagnostic.invalid("follower_position", "Invalid follower position");
@@ -79,7 +129,7 @@ public final class PathTracker {
         return cursor;
     }
 
-    // Cold start: a previous slot may be resting beside one segment yet closer
+    // Cold start. A previous slot may be resting beside one segment yet closer
     // to an unrelated one. Only override the nearest point when another normal
     // fits both the locked coordinate and the permitted lateral range.
     private void locate(Vector3d local) {

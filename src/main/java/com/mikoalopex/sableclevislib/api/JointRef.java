@@ -18,7 +18,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 
-/** Live handle for one declaration, including its binding, travel and retry policy. */
+/**
+ * Live handle for one declaration, including its binding, travel and retry policy. A reference
+ * belongs to one Clevis service and stays live until it enters {@link
+ * com.mikoalopex.sableclevislib.core.ConstraintSet.Phase#REMOVED}. Declarations are applied at the
+ * end of the level tick. Methods that read live state or edit the request require the owning
+ * service's server thread, and edits are rejected inside physics callbacks.
+ */
 public final class JointRef extends ConstraintSet.Entry<Key> {
     private final Clevis service;
     private Joint request;
@@ -39,6 +45,16 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         this.request = request;
     }
 
+    void checkAccess() {
+        service.checkAccess();
+    }
+
+    /**
+     * Returns the current immutable request. This accessor reads the stored request without
+     * consulting live bindings or the service.
+     *
+     * @return the current request
+     */
     public Joint request() {
         return request;
     }
@@ -66,24 +82,55 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         return true;
     }
 
-    /** Current motor gain multiplier, including independent axes. */
+    /**
+     * Returns the current motor gain multiplier for one axis, including independent axes. The
+     * multiplier includes load adaptation and is 1 before a binding exists.
+     *
+     * @param axis axis to query
+     * @return gain multiplier for the axis
+     * @throws IllegalStateException if called off the server thread or after the service closes
+     */
     public double gain(Joint.Axis axis) {
         service.checkAccess();
         return binding == null ? 1 : binding.gain(axis);
     }
 
+    /**
+     * Returns the current cable payout in blocks. Before the first binding update this is the
+     * configured initial rope length.
+     *
+     * @return current payout in blocks
+     * @throws IllegalStateException if this reference has no rope, or if called off the server
+     *     thread or after the service closes
+     */
     public double ropeLength() {
         service.checkAccess();
         if (request.rope() == null) throw Diagnostic.state("missing_rope", "No rope");
         return Double.isNaN(payout) ? request.rope().length() : payout;
     }
 
-    /** Copy a bounded world-space polyline on demand. */
+    /**
+     * Copies a bounded world-space polyline of the rope on demand. The samples are ordered from
+     * anchor A to anchor B regardless of the winch side, and at most {@code maxPoints} samples are
+     * returned. The list is empty if no active rope is bound or if {@code maxPoints} is below 2.
+     *
+     * @param maxPoints maximum number of samples, values below 2 return an empty list
+     * @return sampled world-space points in blocks, ordered from A to B
+     * @throws IllegalStateException if called off the server thread or after the service closes
+     */
     public List<Vector3d> ropePoints(int maxPoints) {
         service.checkAccess();
         return binding == null || request.rope() == null ? List.of() : binding.points(maxPoints);
     }
 
+    /**
+     * Stops the reel at the current payout by setting the rope target to that payout while keeping
+     * the configured reel speed. The edit is applied at the end of the level tick.
+     *
+     * @return this reference
+     * @throws IllegalStateException if this reference has no rope, is removed, is accessed off the
+     *     server thread, is inside a physics step, or belongs to an inactive service
+     */
     public JointRef stopReel() {
         double length = ropeLength();
         return edit(j -> j.reel(length, j.rope().speed()));
@@ -96,7 +143,12 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         return request.rope(request.rope().at(payout));
     }
 
-    /** True for independent collision exclusions managed through CollisionGroups. */
+    /**
+     * Returns whether at least one independent collision batch is registered on this reference.
+     * Attached contact settings are not reported by this method.
+     *
+     * @return {@code true} when independent batch exclusions exist
+     */
     public boolean independentCollision() {
         return !exclusions.isEmpty();
     }
@@ -121,14 +173,36 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         if (store != null) store.sources(key.slot(), exclusions);
     }
 
+    /**
+     * Returns the settings of the temporary attraction represented by this reference.
+     *
+     * @return the attraction settings, or an empty optional for a persistent declaration
+     */
     public Optional<Attraction> attraction() {
         return temporary() ? Optional.of(pull.settings) : Optional.empty();
     }
 
+    /**
+     * Returns whether this reference represents a temporary attraction created by {@link
+     * Clevis#attract}.
+     *
+     * @return {@code true} for a temporary attraction
+     */
     public boolean temporary() {
         return pull != null;
     }
 
+    /**
+     * Measures the current travel in blocks. For a path declaration the position is the arc length
+     * and the deviation is the distance from the path. For a rope, spring, or distance declaration
+     * the position is the anchor separation and the deviation is the excess beyond payout, the
+     * spring distance error, or the range violation. Other declarations report the signed
+     * movement-axis coordinate and the transverse error.
+     *
+     * @return measured travel in blocks
+     * @throws IllegalStateException if called off the server thread, after the service closes, or
+     *     while either endpoint body is not loaded
+     */
     public Travel travel() {
         service.checkAccess();
         var a =
@@ -175,24 +249,70 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         return new Travel(sample.distance(), sample.error());
     }
 
+    /**
+     * Captures the current travel coordinate and submits a holding request at that pose. The edit
+     * takes effect at the end of the level tick. The declaration must currently be active and must
+     * accept a guide.
+     *
+     * @return this reference
+     * @throws IllegalStateException if the declaration is not active, is removed, is temporary, is
+     *     accessed off the server thread or inside a physics step, the service is inactive, or an
+     *     endpoint is not loaded
+     * @throws IllegalArgumentException if the declaration cannot hold a guide at the current pose
+     */
     public JointRef hold() {
         if (phase() != Phase.ACTIVE) throw Diagnostic.state("inactive_joint", "Wait for ACTIVE");
         return edit(j -> j.hold(travel().position()));
     }
 
+    /**
+     * Submits a replacement request produced by a pure edit function. The existing reference and
+     * key are retained. The edit is applied at the end of the level tick. The function must return
+     * a non-null request and must not mutate the service.
+     *
+     * @param change pure function from the current request to a replacement request
+     * @return this reference
+     * @throws NullPointerException if change is {@code null} or returns {@code null}
+     * @throws IllegalArgumentException if the replacement request is invalid, belongs to another
+     *     dimension, or changes an independent collision record
+     * @throws IllegalStateException if this reference is removed, is a temporary attraction, has a
+     *     pending weld alignment that rejects a changed request, or is accessed off the server
+     *     thread, inside a physics step, or after the service closes
+     */
     public JointRef edit(UnaryOperator<Joint> change) {
         service.checkMutation();
         if (phase() == Phase.REMOVED) throw Diagnostic.state("removed_joint", "Removed joint");
         return service.declare(key, change.apply(request));
     }
 
+    /**
+     * Removes this declaration from its service. The reference enters the removed phase
+     * immediately, while the native binding is released at the next level-tick flush. Scheduled
+     * retries are cancelled and any pending group creation is cancelled. Repeated calls on a
+     * removed reference have no effect.
+     *
+     * @throws IllegalStateException if called off the server thread, after the service closes, or
+     *     inside a physics step
+     */
     public void remove() {
         service.remove(this, diagnostic());
     }
 
     /**
-     * Opt in per live reference. Zero attempts disables automatic retries. Success resets the
-     * budget.
+     * Sets the automatic retry policy for this live reference. Zero retries disables automatic
+     * retries. Otherwise each failure is retried after the supplied number of game ticks, up to the
+     * retry limit, and a success resets the attempt count. The policy is runtime-only and is not
+     * saved with the declaration.
+     *
+     * @param maxRetries maximum automatic retries after a failure, zero disables retries
+     * @param delayTicks delay in game ticks before each retry, required to be at least 1 when
+     *     retries are enabled
+     * @return this reference
+     * @throws IllegalArgumentException if maxRetries or delayTicks is negative, or if retries are
+     *     enabled with a zero delay
+     * @throws IllegalStateException if this reference is removed, is temporary, belongs to a
+     *     pending group, or is accessed off the server thread, inside a physics step, or after the
+     *     service closes
      */
     public JointRef retryOnFailure(int maxRetries, int delayTicks) {
         service.checkMutation();
@@ -229,7 +349,16 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         if (attempts < retryLimit) service.scheduler.retryAfter(this, retryDelay);
     }
 
-    /** Retry the same declaration and key, including its original weld target. */
+    /**
+     * Queues this declaration for an immediate retry with the same key, request and any original
+     * weld alignment target. Pending automatic retries are cancelled and the attempt count is
+     * reset. Only failed or waiting persistent declarations can be retried.
+     *
+     * @return this reference
+     * @throws IllegalStateException if this reference is temporary, belongs to a pending group, is
+     *     in any phase other than failed or waiting, or is accessed off the server thread, inside a
+     *     physics step, or after the service closes
+     */
     public JointRef retry() {
         service.checkMutation();
         if (temporary() || pending != null || phase() != Phase.FAILED && phase() != Phase.WAITING)
@@ -241,6 +370,12 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         return this;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Cancels retry tracking, pending retries and pending group creation, removes the saved
+     * declaration and clears this entry from the owner archive.
+     */
     @Override
     protected void onRemoved() {
         if (retryLimit > 0) service.scheduler.watchRetries(this, false);
@@ -249,22 +384,49 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         if (pending != null) pending.cancel();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Returns {@code false} while this reference belongs to a pending group so that group
+     * activation controls endpoint recovery.
+     *
+     * @return {@code true} when the reference is not waiting for a pending group
+     */
     @Override
     protected boolean retryWhenPresent() {
         return pending == null;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Returns {@code true} only while a live binding exists and reports itself valid.
+     *
+     * @return {@code true} when the native binding is present and valid
+     */
     @Override
     protected boolean valid() {
         return binding != null && binding.valid();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Drops the live binding reference and discards any weld alignment without releasing
+     * scene-owned handles.
+     */
     @Override
     protected void discard() {
         binding = null;
         if (alignment != null) alignment.discard();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Releases any weld guard and the live binding, clears the binding reference, and increments
+     * the released counter.
+     */
     @Override
     protected void detach() {
         if (alignment != null) alignment.release();
@@ -275,6 +437,16 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         service.counters.released++;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Advances the live binding by {@code dt} seconds, records the current rope payout and adds
+     * the frame, motor and transition changes to the service counters.
+     *
+     * @param dt physics step duration in seconds
+     * @return the binding step result
+     * @throws RuntimeException if the native binding fails during the step
+     */
     @Override
     protected StepResult step(double dt) {
         long frames = binding.frames(),
@@ -291,6 +463,13 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         return complete;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Runs deferred activation at the level-tick flush. Advances any weld alignment, waits when
+     * an endpoint is missing, creates or updates the native binding and activates the declaration.
+     * A pending group is activated through the group instead of this reference alone.
+     */
     @Override
     protected void apply() {
         if (temporary() && binding == null) service.scheduler.trackPull(this);

@@ -5,6 +5,7 @@ enum ToolPage {
     CONNECT(Group.CREATE, "sableclevistest.tool_page.connect_weld_attract"),
     TRACK(Group.CREATE, "sableclevistest.route_editor.path"),
     ROPE(Group.CREATE, "sableclevistest.connection_menu.rope"),
+    SPRING(Group.CREATE, "sableclevistest.joint_tree.spring"),
     LIST(Group.EDIT, "sableclevistest.tool_page.find_constraint"),
     RECORD(Group.EDIT, "sableclevistest.tool_page.constraint_settings"),
     BATCH(Group.BATCH, "sableclevistest.tool_page.selection_actions"),

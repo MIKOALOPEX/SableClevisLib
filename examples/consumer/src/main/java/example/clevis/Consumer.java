@@ -30,6 +30,9 @@ import com.mikoalopex.sableclevislib.api.RopeTransfer;
 import com.mikoalopex.sableclevislib.api.RotationLayers;
 import com.mikoalopex.sableclevislib.api.Weld;
 import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
+import com.mikoalopex.sableclevislib.compat.BlueprintOwners;
+import com.mikoalopex.sableclevislib.core.ConstraintSet;
+import com.mikoalopex.sableclevislib.core.Diagnostic;
 import com.mikoalopex.sableclevislib.core.NativeConstraints;
 
 import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
@@ -38,11 +41,13 @@ import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintHandle;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 
+import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /** Builds composed constraints on the server using the public API. */
 public final class Consumer {
@@ -50,11 +55,33 @@ public final class Consumer {
             ResourceLocation.fromNamespaceAndPath("example", "lift");
     public static final Clevis.Key KEY = new Clevis.Key(OWNER, "carriage");
 
+    private static final ResourceLocation PORTABLE =
+            ResourceLocation.fromNamespaceAndPath("example", "doors");
+
     private Consumer() {}
 
     /** Call before declaring any joints for this owner, once per level if persistence is wanted. */
     public static void openStore(ServerLevel level) {
         Clevis.in(level).persist(OWNER, "lift");
+    }
+
+    /** Use a world pivot and the loaded body's own Y axis. The second anchor selects the body. */
+    public static JointRef groundHinge(ServerLevel level, UUID body, Vector3d worldPivot) {
+        var pivot = Anchor.ground(level, worldPivot, new Quaterniond());
+        var moving = Anchor.local(level, body, new Vector3d(), new Quaterniond());
+        return Clevis.in(level)
+                .connect(Clevis.Key.fresh(OWNER), pivot, moving, JointActions.of(RY));
+    }
+
+    /** Subscribe once per level and close the subscription when the machine is unloaded. */
+    public static ConstraintSet.Subscription watch(
+            ServerLevel level, java.util.function.Consumer<Diagnostic> report) {
+        var service = Clevis.in(level);
+        return service.listen(
+                change -> {
+                    if (change.key().equals(KEY) && change.current() == ConstraintSet.Phase.FAILED)
+                        service.find(KEY).map(JointRef::diagnostic).ifPresent(report);
+                });
     }
 
     /** Align the two reference frames at the picked pivot without moving the carriage. */
@@ -65,16 +92,16 @@ public final class Consumer {
         return Clevis.in(level).declare(KEY, joint);
     }
 
-    /**
-     * Single joint including the travel limit and motor. No second constraint or intermediate body.
-     */
+    /** After the motion, allow 100 loaded ticks for alignment. Retry twice at 40-tick intervals. */
     public static JointRef limitedWeld(ServerLevel level, Anchor base, Anchor moving) {
         var motion =
                 JointActions.NONE.rotation(
                         RY,
                         new Joint.Range(0, Math.toRadians(20)),
                         new Joint.Drive(Math.toRadians(10), 500, 40, 1000));
-        return Clevis.in(level).weld(Clevis.Key.fresh(OWNER), base, moving, Weld.DEFAULT, motion);
+        return Clevis.in(level)
+                .weld(Clevis.Key.fresh(OWNER), base, moving, Weld.DEFAULT.withTimeout(100), motion)
+                .retryOnFailure(2, 40);
     }
 
     /** Slide along world X while turning around the moving structure's own Y axis. */
@@ -86,6 +113,7 @@ public final class Consumer {
         return Clevis.in(level).weld(Clevis.Key.fresh(OWNER), base, moving, Weld.DEFAULT, motion);
     }
 
+    /** Keep the pivot fixed while allowing all three rotational axes. */
     public static JointRef ball(ServerLevel level, Anchor pivot, Anchor other) {
         return Clevis.in(level)
                 .connect(Clevis.Key.fresh(OWNER), pivot, other, JointActions.freeRotation());
@@ -173,6 +201,12 @@ public final class Consumer {
                 .attract(Clevis.Key.fresh(OWNER), a, b, Attraction.DEFAULT.withMode(mode));
     }
 
+    /** Give the spring a rest length in blocks and damp relative motion. */
+    public static JointRef spring(ServerLevel level, Anchor a, Anchor b, double restLength) {
+        return Clevis.in(level)
+                .create(Clevis.Key.fresh(OWNER), Joints.spring(a, b, restLength, 500, 40));
+    }
+
     public static JointRef cable(ServerLevel level, Anchor end, Anchor guide) {
         var spec = new RopeSpec(6, 6, 1, 0.125, RopeSpec.End.B);
         return Clevis.in(level).create(Clevis.Key.fresh(OWNER), Joints.rope(end, guide, spec));
@@ -200,6 +234,30 @@ public final class Consumer {
 
     public static void remove(ServerLevel level) {
         Clevis.in(level).find(KEY).ifPresent(JointRef::remove);
+    }
+
+    /** Opt in at mod setup only for doors that work with freshly allocated keys. */
+    public static void registerDoors() {
+        BlueprintOwners.register(PORTABLE);
+    }
+
+    /** Open on every participating level, including destinations with no doors yet. */
+    public static void openDoors(ServerLevel level) {
+        Clevis.in(level).persist(PORTABLE, "doors");
+    }
+
+    /** Retain this UUID for the original. A blueprint copy receives its own UUID. */
+    public static UUID door(ServerLevel level, Anchor frame, Anchor leaf) {
+        if (frame.isGround() || leaf.isGround())
+            throw new IllegalArgumentException("A portable hinge needs two moving bodies");
+        var id = UUID.randomUUID();
+        Clevis.in(level).connect(Clevis.Key.of(PORTABLE, id), frame, leaf, JointActions.of(RY));
+        return id;
+    }
+
+    /** Look up the original in its own dimension, even after reopening the level. */
+    public static void removeDoor(ServerLevel level, UUID id) {
+        Clevis.in(level).find(PORTABLE, id).ifPresent(JointRef::remove);
     }
 
     /** Alternative raw implementation. Supply aligned, local frames in this level. */

@@ -1,0 +1,4 @@
+{
+  "sableclevislib.create.no_snapshot": "No joint data received. The local schematic will omit Clevis joints. Select the area again to retry.",
+  "sableclevislib.create.too_many_bodies": "More than %s bodies selected. The schematic will omit Clevis joints. Save smaller selections."
+}

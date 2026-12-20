@@ -1,13 +1,30 @@
 # SableClevisLib 开发者接入指南
 
-把 SableClevisLib 成品 JAR 放进模组项目的 `libs` 目录，命名为 `sableclevislib.jar`。在 Gradle 的 `dependencies` 中加入 `compileOnly files('libs/sableclevislib.jar')`，并配置 Sable 的编译依赖。完整配置见[示例工程](../examples/consumer/build.gradle)。运行时在游戏中安装 Sable 和本库。依赖本库的模组请在自己的 NeoForge 元数据中声明 `sableclevislib` 为必需依赖。
+[接入](#接入) · [概念与单位](#概念与单位) · [生命周期](#生命周期) · [任务索引](#任务索引) · [约束组合](#约束组合) · [错误处理](#错误处理) · [兼容性](#兼容性)
+
+## 接入
+
+把 SableClevisLib 主 JAR 放进模组项目的 `libs` 目录，命名为 `sableclevislib.jar`。在 Gradle 的 `dependencies` 中加入 `compileOnly files('libs/sableclevislib.jar')`，并配置 Sable 的编译依赖。完整配置见[示例工程](../examples/consumer/build.gradle)。运行时在游戏中安装 Sable 和本库。依赖本库的模组请在自己的 NeoForge 元数据中声明 `sableclevislib` 为必需依赖。
+
+将同一版本的 `-javadoc.jar` 关联到 IDE，可以查看每个公开类型和方法的签名、参数单位、前置条件及异常。可直接编译的完整用法见 [Consumer.java](../examples/consumer/src/main/java/example/clevis/Consumer.java) 和[编译步骤](../examples/consumer/README.md)。示例没有注册模组或物品。下文的代码片段分别说明独立任务，请按需选用。
+
+## 概念与单位
 
 | 入口 | 用途 |
 |---|---|
 | [NativeConstraints](../src/main/java/com/mikoalopex/sableclevislib/core/NativeConstraints.java) | 直接提交 Sable 原生配置，在回调中操作当前句柄 |
 | [Clevis](../src/main/java/com/mikoalopex/sableclevislib/api/Clevis.java) | 组合动作，管理挂点、装配、路径、绳索、重试和持久化 |
 
-两个入口按维度分别管理记录。创建和查询请使用同一个入口。原生回调借出的句柄仅限当前回调内使用。创建、编辑和删除须在服务端线程执行，避开物理步。API 的距离单位是格，角度默认使用弧度，带 `degrees` 的方法使用度数。
+两个入口按维度分别管理记录。创建和查询请使用同一个入口。原生回调借出的句柄仅限当前回调内使用。创建、编辑和删除须在服务端线程执行，避开物理步。不要跨维度、跨重载保存服务或原生句柄。
+
+| 概念 | 调用约定 |
+|---|---|
+| 物体与地面 | 物体用 Sable 子结构 UUID 标识。地面是静态世界，使用 `null` 作为物体 UUID。两端必须位于相同维度且不能是同一物体。 |
+| `Anchor` | 位置与单位四元数共同确定挂点。用 `local` 传入物体局部坐标，用 `ground` 传入世界坐标。`at` 接受存储方块位置。`world(level)` 在物体未加载时返回空的 `Optional`。 |
+| `Mount` 与 `Joint` | 前者记录用户原始选点及安装方式。后者的 `a()`、`b()` 是求解用的两个挂点。共用支点时，第二个求解挂点由第一个挂点换算而来。 |
+| 长度与速度 | 距离用格，线速度用格每秒。角度默认用弧度，角速度用弧度每秒。`degrees` 方法和界面用度。 |
+| 时间 | 等待与重试参数以游戏刻计，正常速度下每秒 20 刻。物理回调传入本步的秒数，不要假定一步等于一刻。 |
+| 记录与句柄 | 一条组合约束只有一个键，可以管理多个原生句柄。保留键，重新进入维度后再取 `JointRef`。 |
 
 库不检查玩家身份。请用自己的命名空间管理记录，并在处理玩家请求时自行检查权限。`owner` 用于分组，不提供访问控制。配置棒使用的 `sableclevistest:bench` 应留给工具。接入 API 无需 LDLib2。
 
@@ -15,9 +32,38 @@
 
 用 `Joints` 工厂创建不可变的 `Joint`。声明由类型、两个挂点、`JointMotion` 和 `JointOptions` 组成。前者包含锁定、限位、驱动、导向和角度组，后者包含碰撞、负载、绳索和安装信息。修改其中一组时，另一组可以直接复用。需要原子替换一组参数时，构造完整声明后一次提交。构造器会校验类型、挂点与两组设置能否配合使用。
 
-接入方可以依赖 `core` 和 `api` 的公开类型。`internal` 中的求解、绑定与控制器由库管理。探针的命令、网络协议、权限和界面属于工具实现。
+Javadoc 覆盖 `core`、`api`、`api.geometry`、`api.motion` 的公开类型和受保护的扩展方法，以及 `compat.BlueprintOwners`。`internal` 中的求解、绑定与控制器由库管理。探针的命令、网络协议、权限和界面属于工具实现。
 
-## 1　创建、定位与跟踪
+## 生命周期
+
+| 阶段 | 发生了什么 | 调用方怎么做 |
+|---|---|---|
+| `QUEUED` | 已接收声明，等待维度刷新或焊接对齐 | 同一刻内的修改会合并。创建返回不代表已经生效 |
+| `WAITING` | 端点暂不可用，或同组还有物体未加载 | 保留键，等物体加载。不要把缺失端点改成地面 |
+| `ACTIVE` | 绑定成功 | 可读状态或编辑。驱动、绞盘和路径仍可能在运动 |
+| `FAILED` | 提交或物理控制失败 | 读取诊断，修正原因后重试或移除 |
+| `REMOVED` | 声明已注销，原来的引用不能复用 | 取消相关订阅。如需再次创建，取得新引用 |
+
+端点加载或原生场景替换后服务可重新排队。永久删除物体会注销相关约束。关闭维度时原服务释放所有运行资源，下一次进入维度需要重新打开持久存储。正常的路径越界释放和临时吸附结束不计入失败重试。
+
+## 任务索引
+
+| 目标 | 从哪里开始 | 示例方法 |
+|---|---|---|
+| 固定到世界上的一点，允许绕 Y 轴转动 | `Anchor.ground` 与 `Clevis.connect` | `groundHinge` |
+| 让两面先对齐，再打开限位或驱动 | [焊接等待与重试](#焊接等待与重试) | `limitedWeld` |
+| 用不同的轴控制平移和旋转 | [移动参考系和旋转参考系](#移动参考系和旋转参考系) | `independentFrames` |
+| 让一根轴改变另一根轴的限位 | [旋转角度组](#旋转角度组) | `layeredRotation`、`nestedRotation` |
+| 限制摆角并保留自转 | [共心圆锥限位](#共心圆锥限位) | `cone` |
+| 做弹簧、收放绳索或临时贴合 | [装配与柔性约束](#装配与柔性约束) | `spring`、`cable`、`slide`、`alignFaces` |
+| 沿轨道移动时叠加旋转 | [路径上的分段联动](#路径上的分段联动) | `rotatingCarriage` |
+| 查找并修改已有约束 | [创建与跟踪](#创建与跟踪)、[查询与批量操作](#查询与批量操作) | `attach`、`watch`、`adjust`、`remove` |
+| 接入蓝图复制 | [蓝图接入](#蓝图接入) | `registerDoors`、`openDoors`、`door`、`removeDoor` |
+| 直接给 Sable 提交原生约束 | [物理步与开销](#物理步与开销) | `raw`、`adjustRaw`、`removeRaw` |
+
+## 创建与跟踪
+
+下面的 `level` 是当前的 `ServerLevel`，`joint` 是已经构造好的约束声明。需要持久化时，在该维度第一次提交任何记录前打开存储。
 
 ```java
 // Open persistence before the first declaration for this owner.
@@ -30,7 +76,11 @@ UUID uuid = key.uuid().orElseThrow();
 var same = service.find(owner, uuid).orElseThrow();
 ```
 
-create 拒绝重复键，declare 可替换。身份由维度、owner、键组成。自定义字符串键可用 find(key) 查询。slot 不能为空或仅含空白。NativeConstraints.key(namespace, uuid) 可给原生约束建键，配合 create、find 和 Link.remove 使用。原生声明属于当前运行会话。完整快照用 snapshot(predicate)，单体查询用 connected(bodyUUID)，按调用方筛选后再管理。
+- `create` 要求键尚未被占用。`declare` 可创建或替换普通声明，修改已有记录可用 `ref.edit(j -> ...)`。临时吸附、尚未完成的焊接和独立禁碰有各自的修改限制。
+- 记录由维度、`owner` 和 `slot` 定位。自定义字符串不能为空或仅含空白，使用 `find(key)` 查找。需要通过蓝图复制时请用 UUID 键。
+- 原生约束可用 `NativeConstraints.key(namespace, uuid)` 建键，通过 `create`、`find` 和 `Link.remove` 管理。原生声明只在当前运行会话内存在。
+- `snapshot(predicate)` 固定的是本次命中的成员，条目本身仍会变化。`connected(bodyUUID)` 反查两端，请按调用方筛选后再管理。
+- 需要保留某一刻的约束参数时，在服务端线程、物理步之外调用 `JointSnapshot.capture(ref)`。快照包含当前绳长和独立禁碰批次。跨线程调用、维度服务已关闭或传入临时吸附时会抛出 `IllegalStateException`。
 
 ```java
 var subscription = service.listen(change -> {
@@ -43,9 +93,11 @@ subscription.close();
 
 `Clevis.in(level)` 负责当前维度。单条操作返回 [JointRef](../src/main/java/com/mikoalopex/sableclevislib/api/JointRef.java)，用 `ref.phase()` 读取 `ConstraintSet.Phase`。查询快照和连接图也使用 `phase()`。`createGroup` 返回 [JointGroup](../src/main/java/com/mikoalopex/sableclevislib/api/JointGroup.java)，首次建立时所有成员一起成功或一起撤销。建立后，成员可独立编辑和移除。
 
-所有 ConstraintSet 子类均可监听。维度关闭时释放订阅，关闭服务不等同于逐条永久删除。membershipRevision 只计增删，topologyRevision 还跟踪端点变化。参数更新才需要重读具体记录。
+所有 `ConstraintSet` 子类均可监听。通知在本批更新完成后发出，回调时条目可能已经进入下一状态。维度关闭会释放订阅。`membershipRevision()` 只计增删，`topologyRevision()` 还跟踪端点变化。两者都不能检测纯参数修改。
 
-## 2　查询、统计与批量操作
+## 查询与批量操作
+
+下例的 `a`、`b` 为两个物体的 UUID，`box` 为世界坐标下的 `AABB`。只查看一件物体时可用 `service.connected(a)`，返回值可能包含其他所有者的记录。只管理自己的约束时请先用 `service.select(owner)` 限定范围。
 
 ```java
 // The box uses world coordinates. The two IDs identify bodies.
@@ -71,7 +123,9 @@ var result = change.apply();
 
 批量操作逐项检查记录实例、原请求、加载和运行状态及禁碰来源。applied 为提交数，skipped 为已变化数，failures 为抛出参数或状态异常的记录。不保证整批事务性回滚。筛选快照不跟着物体移动，不在确认时扩大范围。按非地面端点全部已加载筛选可配合 remove() 清理当前维度。removeOwned(owner) 包含尚未加载的声明。永久删除物体会移除相关记录，临时卸载进入等待。缺少端点不能说明物体已永久删除。
 
-## 3　禁碰和恢复
+## 禁碰和恢复
+
+随约束禁碰改变已有记录的碰撞选项。独立禁碰可以在没有其他连接的两个物体之间生效。解除其中一个来源后，如果另一来源仍在生效，物体仍然不能互相碰撞。
 
 ```java
 var groups = service.collisions(owner);
@@ -98,9 +152,17 @@ requests 和 change 限定为同一维度和 owner，过滤绳索和临时吸附
 
 对同一调用方和物体对复用一条自由约束，关系来源随已开启持久化的声明保存。撤销部分来源时保留其他批次。独立禁碰不参与连接组。每批数量和每步预算由调用者决定。实际物理创建在刷新阶段完成，请观察状态，不能只按提交数判断是否已生效。停掉半途计划时可按 batch 撤销已经生成的部分。原生 API 可自行构造 FreeConstraintConfiguration，并在 configure 中调用 setContactsEnabled(false)。
 
-## 4　装配、旋转与绳索
+## 约束组合
 
-[Java 示例](../examples/consumer/src/main/java/example/clevis/Consumer.java) 中的每个方法展示一个独立操作。在下面的代码中，`a`、`b` 是两个选中的挂点，`service` 和 `owner` 沿用第一节的定义。
+希望同一对挂点可以沿 X 移动并绕 Y 转动时，在同一个 `JointActions.of(TX, RY)` 中放开这两根轴。希望分别限制两个不同位置时，使用 `createGroup` 创建多条约束。
+
+`Joints.combine(left, right)` 把两个通用声明的限制同时施加到同一对求解挂点上。双方的端点与顺序、平移和旋转参考系、碰撞设置、负载策略必须一致，且都不带导向控制器。锁定取并集，同轴范围取交集。因此把「只放开 X」和「只放开 Y」合并会把两轴都锁住。同轴驱动冲突、互斥范围或不同的角度组会被拒绝。
+
+只有一侧有安装记录时沿用该记录。两侧都有时，等效选点保留左侧历史。共用支点允许同一物体上的第二次点击位置不同，点焊接允许同一点的面朝向不同。安装方式或几何冲突会产生 `mount_conflict`。请先确定一套安装信息，再构造双方的声明。
+
+## 装配与柔性约束
+
+[Java 示例](../examples/consumer/src/main/java/example/clevis/Consumer.java) 中的每个方法展示一个独立操作。在下面的代码中，`a`、`b` 是两个选中的挂点，`service` 和 `owner` 沿用[创建与跟踪](#创建与跟踪)中的定义。
 
 ```java
 // Use two selected anchors on the server thread.
@@ -115,19 +177,23 @@ var options = Attraction.DEFAULT.exact(Math.PI/2);
 var pull = service.attract(Clevis.Key.fresh(owner), a, b, options);
 // Temporary attraction can be cancelled before expiry.
 
+// Rest length in blocks, stiffness and damping.
+var spring = service.create(Clevis.Key.fresh(owner), Joints.spring(a, b, 3, 500, 40));
+
 var spec = new RopeSpec(6, 6, 1, 0.125, RopeSpec.End.B);
 var rope = service.create(Clevis.Key.fresh(owner), Joints.rope(a,b,spec));
 // Change the winch end while keeping the current rope length.
 rope.edit(j -> j.rope(j.rope().winch(RopeSpec.End.A)));
 ```
 
+- 弹簧自然长度不能为负。绳索的当前长度和目标长度均为 1 至 4096 格，收放速度和半径必须是有限正数。每条绳只有一个绞盘端。
 - JointActions.freeRotation() 一次放开三个旋转方向。rotation(axis,min,max) 打开单轴并限位，rotation(axis,range,drive) 可同时带驱动，range 或 drive 可传 null。可连用多次设置不同轴。API 角度用弧度，工具输入用度。connect 和 weld 便捷方法均默认关闭两端碰撞，最终生成一条逻辑记录。要自定义接触可继续用 Mount.bind 和 assemble。
 - 立即与平滑焊接使用相同的确认步骤。达到目标后暂时锁住姿态，下一刻起检查两挂点间距不超过 1/32 格且完整朝向误差不超过 0.5 度，再放开指定方向并保存。默认持续等待，指定正数等待上限后才会因超时失败。
 - Attraction 按顺序设置靠近刻数、最大挂点距离、到达后保持刻数、刚度、阻尼、力上限、总超时刻数、到达容差和是否允许两端碰撞。末尾可再传 Attraction.Mode，省略时为 POINT。用 ref.attraction() 查询临时吸附参数。超时、超距、端点失效或移除会结束。运行中可查询和移除，不能原地改为持久关节。批量编辑请先排除临时请求。临时状态不写入 Clevis 存储。
 - POINT 只控制两点间距，靠近时抑制侧向摆动，目标距离为零后沿三个方向拉住选点。FACE 复用相同的位置控制，额外用一个临时通用关节对齐两个选点的局部 X 正方向，让它们在世界中相反，保留绕法向的转动。转向沿最短路径平滑过渡，至少用 2 刻避免一步翻转。距离达标且朝向偏差不超过 2 度才开始保持。移动力上限逐轴生效，不限制转向。三种模式均在松开时释放全部临时关节。
 - EXACT 通过 Attraction.DEFAULT.exact(转角弧度) 设置。调用方提供两个面中心挂点，各自局部 X 轴朝外。使用与贴面焊接相同的对齐基准，附加旋转绕 A 面法向。面中心距离达标、完整朝向误差不超过 0.5 度后，有保持时间时转成一条临时固定关节，此阶段不再使用靠近拉力上限。四边重合要求方形面等大且转角为 90 度的整数倍。
 - RopeTransfer.move(from, to, blocks, speed) 接收两条运行中的绳索，要求两绞盘端具有同一物体标识及相同局部位置。操作将源绳目标减短、接收绳目标加长，基于实际放绳量计算，替换原目标。调用方决定何时转移、方向与转移量。两边独立运行，一边被停用、卸载或另发命令时需要调用方协调。没有自动滑移或模拟绳钩张力的逻辑。
-- 工具未选中记录且处于默认首页时，按两端距离每约 20 刻刷新附近绳索，最多 5 根。所选绳索每刻取样，其他可见绳索每 3 刻取样，每条最多 64 点。变化才发线段，客户端按前后帧插值。绞盘 B 反转原生挂接顺序，ropePoints 的对外顺序始终从 A 到 B。
+- `ref.ropePoints(maxPoints)` 按需采样世界坐标，绞盘选在 B 端时返回顺序也始终是从 A 到 B。
 
 `Attraction.exact(twistRadians)` 设置精确贴合的附加转角。再次选择 `Mode.EXACT` 保留该角度，切换到点吸附或普通贴面会清零。
 
@@ -154,7 +220,7 @@ var ref = service.weld(Clevis.Key.fresh(owner), a, b, Weld.DEFAULT, motion);
 - `new AxisFrame(AxisFrame.Space.BODY_A, x, y)` 接收两个 `PathDefinition.Point` 方向。X 保持给定方向，Y 用于确定绕 X 的朝向，Z 按右手规则生成。零向量和共线输入会被拒绝。`Joints.combine` 要求双方使用一致的移动轴和旋转轴。
 - 普通关节在移动和旋转都需要定向且两套轴不同时才分开提交，仍共享一条记录。静态轴在装配时设置，跟随运动的轴在方向发生变化时才重写。角度组、路径和锁定各自保留所需的控制。
 
-### 普通动作、连接与焊接的分段旋转
+### 旋转角度组
 
 ```java
 var layers = new RotationLayers(Joint.Axis.RX, Joint.Axis.RZ, java.util.List.of(
@@ -186,7 +252,7 @@ var motion = JointActions.NONE.layered(tree);
 
 父组的随动轴必须和子组的主轴相同。子组的每段由自己决定最后一轴的范围。没有第三轴设置的分支使用零位。首次绑定或切换子组时选择当前所在或最近的连续区间。子组的重叠策略独立。三轴按顺序绕局部轴旋转，RotationLayers.ThreeAngles 读取同一顺序的实际角度，接近中间轴正负 90 度时优先延续上次的分解。此处第一轴和末轴的角度不再能唯一确定。三轴在双轴基础上增加一个原生通用关节。见 `Consumer.nestedRotation()`。
 
-### 焊接等待、失败与重建
+### 焊接等待与重试
 
 ```java
 // This weld has a finite timeout. The default waits until alignment or removal.
@@ -242,7 +308,9 @@ var updated = plan.withFreedoms(axes);
 
 默认忽略标识、逐一比较其余参数。完全一致时保留原记录及 UUID。调用 axes.mergeIdentical(false) 后再添加，可保留多条同参记录，求解仍共享通道。仅开发者能改此设置。区间不同则分开保存，同驱动的相交区间合并求解。相交但驱动不同、同轴多条设置缺少限位时拒绝。分离的区间在建立或重建时选包含当前角度或最近的一段。中间是禁止通过的角度，无主动跨段切换。角度使用弧度。
 
-## 5　物理步与开销
+## 物理步与开销
+
+在原生入口，`create` 接收的工厂在建立或重建时提供新的 Sable 配置。`configure` 替换设置回调，既可作用于当前句柄，也会在重建时重放。未重写的原生设置可能保留原值。`onStep` 只保留一个回调，用 `onStep(null)` 停止。不要把回调中的句柄缓存、移除或交给异步任务。
 
 ### 高级扩展点
 
@@ -254,13 +322,28 @@ var updated = plan.withFreedoms(axes);
 
 自定义 `ConstraintSet.Entry` 的 `step` 返回 `ConstraintSet.StepResult`。返回 `CONTINUE` 继续运行，`APPLY` 在当前维度刷新时提交更新，`RELEASE` 在刷新时正常移除。后两种结果会暂停该条记录的后续物理步。在物理回调中直接编辑集合会抛出异常。
 
-### 运行开销
+### 容量与运行开销
+
+| 对象 | 限制与处理 |
+|---|---|
+| 角度组 | 每组 1 至 16 段，主轴与各级随动轴不能重复使用 |
+| 路径 | 编译后的路径表包含 2 至 4097 个采样点。按需编译，多个装置可复用同一份不可变路径 |
+| 行程动作与独立动作 | `MotionPlan` 最多 64 层，需恰好一个已启用的路径层。`Freedoms` 最多 64 项，跟随输入允许使用路径行程 TX 或已启用的其他轴，不能形成循环 |
+| 独立禁碰 | 选中 N 个物体可能产生 `N × (N − 1) / 2` 对。用 `plan` 限制总量，再通过 `advance` 分刻提交 |
 
 动态约束在物理步中更新。服务每 10 个游戏刻额外轮询最多 32 条声明，检查句柄和等待加载的端点。若总量稳定，遍历 N 条记录最多需要 `10 × ceil(N / 32)` 刻。端点加载事件可提前触发更新。图、区域查询和绳索采样按需执行。
 
 配置棒独立管理自己的记录。玩家订阅后，服务端每 3 刻检查一次面板数据，内容未改变时跳过常规快照的序列化与发送。快照数据上限为 512 KiB。打开绳线显示时，所选绳索每刻最多采样 64 个点，其他可见绳索按面板刷新频率同步。未变化的采样会跳过发送。
 
-## 6　语言和存储
+## 错误处理
+
+| 发现位置 | 处理方式 |
+|---|---|
+| 构造参数或同步提交 | 捕获 `IllegalArgumentException` 或 `IllegalStateException`，用 `Diagnostic.from(ex)` 分类。先修正输入或调用时机。 |
+| 已提交的单条记录 | 监听进入 `FAILED` 的事件并重查引用，或读取 `ref.phase()` 和 `ref.diagnostic()`。重试次数和间隔见[焊接等待与重试](#焊接等待与重试)。 |
+| 首次成组创建 | 同步校验失败可直接抛异常。已经返回组后，检查 `group.failure()` 和各成员的状态。首次建立失败会撤销整组。 |
+| 批量编辑 | 分别检查 `applied()`、`skipped()`、`failures()`。重新查询变化的条目，避免重复操作已经成功的部分。 |
+
 
 ### 错误码和翻译
 
@@ -270,6 +353,36 @@ var updated = plan.withFreedoms(axes);
 
 库的异常和日志使用英文。玩家界面的语言资源位于 [lang](../clevisprobe/src/main/resources/assets/sableclevistest/lang/)，包括 `zh_cn.json` 和 `en_us.json`。客户端通过游戏语言系统读取界面文字，服务端按接收玩家的语言生成命令、选区和操作反馈。其他语言回退到英文。翻译时须保留命令、参数和格式占位符。
 
+## 兼容性
+
 ### 持久化
 
-需要在重启后恢复约束时，请在每个服务端维度首次声明约束前调用 `persist(owner, name)`。为自己的模组选择独立且稳定的所有者和存储名称。无法读取的记录会保留原键，避免被新约束覆盖。更新前请备份世界，联机双方请安装相同版本。
+需要在重启后恢复约束时，请在每个服务端维度首次声明约束前调用 `persist(owner, name)`。为自己的模组选择独立且稳定的所有者和存储名称。名称只能包含小写英文字母、数字和下划线，且不能为空。同一命名空间下的不同所有者要使用不同存储名称。用相同参数重复打开是安全的。
+
+单条记录解析失败时保留原键，避免新约束覆盖。整个存储的所有者或结构不匹配时无法打开。请保留原数据并检查诊断，不要用空记录替换。持久化保存声明、绳长和禁碰批次，不保存原生句柄。不要依赖内部序列化布局或假定跨版本自动迁移。升级前备份世界，联机双方使用相同版本。
+
+### 运行环境
+
+最低依赖与可选集成见 [README](../README.md)。调用方编译及运行时使用同一版本的主包和匹配的 Javadoc。需要条件加载时，将引用可选模组的代码隔离在独立适配器中。
+
+### 蓝图接入
+
+[兼容层](../compat/src/main/java/com/mikoalopex/sableclevislib/compat/)独立编译。两个适配器可独立加载，复用同一套挂点换算、筛选和成组恢复逻辑。
+
+- Sable Photomancy 1.0.1 及以上通过蓝图事件接入，Synaxis 通过同一套事件管理自己的数据。
+- Create 6.0.10 及以上通过独立的 Create 兼容包接入蓝图与笔、创造放置和蓝图大炮。只在 Create 可用时应用对应的 Mixin。无需安装 Photomancy 或 Synaxis。Create 蓝图中的其他模组数据由对应模组处理。
+
+配置棒随工具启用。第三方模组默认不参与复制。如果你的约束可以独立复制，不依赖额外的方块数据或原来的编号，可在初始化时调用 `com.mikoalopex.sableclevislib.compat.BlueprintOwners.register(owner)`。保存和放置时，该所有者都需要先在相应维度调用 `persist(owner, name)`。仅接受以 UUID 为槽名、已生效且两端都属于选中物体的持久约束。接地、跨选区、临时吸附和未完成的装配都会跳过。
+
+复制会保留原始选点、求解挂点、移动与旋转参考系、绳索当前放出长度及目标。放置时由蓝图会话重新分配约束和独立禁碰批次的 UUID，待物体建立后按所有者成组创建。缺少物体的条目会被跳过。只在导出、放置和蓝图大炮施工期间处理，不持续扫描世界。
+
+每张蓝图最多携带 1024 条 Clevis 记录，单条请求最多 1 MiB，合计最多 4 MiB。导出超过任一上限时会在服务端记录警告，整组 Clevis 数据跳过。请分组保存大型结构。
+
+### Create 的保存和施工边界
+
+本地文件由客户端写入。保存包含多个物理体的蓝图时，客户端向服务端请求一次所选物体的快照，服务端仅处理同维度、在玩家附近 256 格范围内且已加载的物体。放置只接受 Sable 为本次放置创建的物体映射。蓝图台上传仍受 Create 的文件大小设置限制。
+
+每次选择最多处理 512 个物理体。蓝图大炮的物理体部分最多处理 65536 个方块位置及实体，目标须在大炮 256 格范围内。材料使用 Create 的需求和库存接口，方块实体写入经过 Create 的安全数据处理。没有有效打印材料的方块或实体会跳过。普通方块仍由 Create 原流程打印。物理体的打印进度随大炮保存，继续前核对蓝图内容、锚点和朝向。大炮在全部材料抵达后集中生成物理体，大型结构建议分批打印。
+
+
+卸载本库后，蓝图工具可以忽略附加约束数据。原生 Create 大炮无法继续本库的物理体施工。卸载前的处理步骤见[玩家指南](PLAYER_GUIDE.md#卸载-clevis-后使用蓝图)。修改和分发代码时见[署名与再分发](ARCHITECTURE.md#署名与再分发)。

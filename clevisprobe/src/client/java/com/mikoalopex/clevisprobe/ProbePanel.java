@@ -93,6 +93,7 @@ final class ProbePanel extends Screen {
                 switch (target) {
                     case CONNECT -> new ConnectionMenu(this, Bench.Mode.CUSTOM);
                     case ROPE -> new ConnectionMenu(this, Bench.Mode.ROPE);
+                    case SPRING -> new SpringMenu(this);
                     case SNAP -> new PickingMenu(this, view.snap());
                     default -> null;
                 };
@@ -124,6 +125,11 @@ final class ProbePanel extends Screen {
     void placement(String command, String title) {
         placement = new PlacementMenu(this, command, title);
         refreshEditor();
+    }
+
+    void pickingButtons(int y, Runnable start) {
+        button(8, y, 92, Text.get("sableclevistest.connection_menu.collapse"), true, this::done);
+        button(104, y, 192, Text.get("sableclevistest.connection_menu.start_picking"), true, start);
     }
 
     void place(String command) {

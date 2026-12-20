@@ -7,7 +7,11 @@ import com.mojang.logging.LogUtils;
 import java.util.Collections;
 import java.util.Map;
 
-/** Named, initially atomic creation. After activation each component has its own lifecycle. */
+/**
+ * Handle for a group of declarations created atomically for one owner. Members are keyed by
+ * owner-local slot. Initial creation succeeds or rolls back as a unit. After activation each member
+ * has an independent lifecycle. Live operations require the owning service's server thread.
+ */
 public final class JointGroup {
     private final Clevis service;
     private final Map<String, JointRef> members;
@@ -19,14 +23,32 @@ public final class JointGroup {
         this.members = Collections.unmodifiableMap(members);
     }
 
+    /**
+     * Returns an unmodifiable view of the member references keyed by owner-local slot.
+     *
+     * @return unmodifiable slot-to-reference map
+     */
     public Map<String, JointRef> members() {
         return members;
     }
 
+    /**
+     * Returns the diagnostic that caused this group to roll back, or {@code null} when no group
+     * failure has occurred.
+     *
+     * @return rollback diagnostic, or {@code null}
+     */
     public Diagnostic failure() {
         return failure;
     }
 
+    /**
+     * Removes every member reference. Members already removed are unaffected. This does not change
+     * the recorded group failure.
+     *
+     * @throws IllegalStateException if called off the server thread, after the service closes, or
+     *     inside a physics step
+     */
     public void remove() {
         members.values().forEach(JointRef::remove);
     }

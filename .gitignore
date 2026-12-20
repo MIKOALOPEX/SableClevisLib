@@ -26,6 +26,20 @@
 !/src/main/resources/META-INF/
 !/src/main/resources/META-INF/neoforge.mods.toml
 
+# Optional integrations
+!/compat/
+!/compat/src/
+!/compat/src/main/
+!/compat/src/main/java/
+!/compat/src/main/java/**/
+!/compat/src/main/java/**/*.java
+!/compat/src/main/resources/
+!/compat/src/main/resources/sableclevislib.create.mixins.json
+!/compat/src/main/resources/assets/
+!/compat/src/main/resources/assets/sableclevislib/
+!/compat/src/main/resources/assets/sableclevislib/lang/
+!/compat/src/main/resources/assets/sableclevislib/lang/*.json
+
 # Embedded tools
 !/clevisprobe/
 !/clevisprobe/build.gradle
@@ -49,6 +63,7 @@
 !/docs/
 !/docs/PLAYER_GUIDE.md
 !/docs/API.md
+!/docs/ARCHITECTURE.md
 !/examples/
 !/examples/consumer/
 !/examples/consumer/README.md

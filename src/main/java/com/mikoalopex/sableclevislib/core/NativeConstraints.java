@@ -19,9 +19,20 @@ import java.util.function.Supplier;
  */
 public final class NativeConstraints
         extends ConstraintSet<ResourceLocation, NativeConstraints.Link<?>> {
+    /**
+     * Updates an active native constraint during physics.
+     *
+     * @param <H> Sable handle type borrowed for one invocation
+     */
     @FunctionalInterface
     public interface Step<H extends PhysicsConstraintHandle> {
-        /** Write only the borrowed handle. Do not change membership from a physics callback. */
+        /**
+         * Writes only the supplied handle. Do not retain it or modify service membership. A runtime
+         * failure is recorded on the link at the next flush.
+         *
+         * @param handle live native handle for this call
+         * @param seconds duration of the physics step in seconds
+         */
         void update(H handle, double seconds);
     }
 
@@ -29,20 +40,55 @@ public final class NativeConstraints
         super(level);
     }
 
+    /**
+     * Obtains the native service for this level.
+     *
+     * @param level owning server level
+     * @return the level-local service
+     * @throws IllegalStateException if called off the server thread
+     */
     public static NativeConstraints in(ServerLevel level) {
         return service(level, NativeConstraints.class, NativeConstraints::new);
     }
 
-    /** Use the same namespace and UUID to locate a link after its native handle changes. */
+    /**
+     * Builds a stable key independently of native handle recreation.
+     *
+     * @param namespace valid resource namespace of the calling mod
+     * @param id persistent identifier chosen by the caller
+     * @return resource key with the UUID as its path
+     * @throws net.minecraft.ResourceLocationException if the namespace is invalid
+     * @throws NullPointerException if the namespace or identifier is null
+     */
     public static ResourceLocation key(String namespace, UUID id) {
         return ResourceLocation.fromNamespaceAndPath(namespace, id.toString());
     }
 
+    /**
+     * Looks up a declaration without forcing native creation.
+     *
+     * @param key service-local resource key
+     * @return registered link, or empty if absent
+     * @throws IllegalStateException if closed or off the server thread
+     */
     public Optional<Link<?>> find(ResourceLocation key) {
         return Optional.ofNullable(lookup(key));
     }
 
-    /** The factory runs at tick end and again after endpoint reload. One null UUID means ground. */
+    /**
+     * Queues a link. The factory runs at tick end and again when a binding is recreated. Failures
+     * during creation appear on the returned link.
+     *
+     * @param <H> handle produced by the Sable configuration
+     * @param key non-null key that must not be occupied in this level's native service
+     * @param first first body UUID or null for ground
+     * @param second distinct second UUID or null for ground
+     * @param factory supplies a fresh configuration with endpoint-local frames
+     * @return newly queued link
+     * @throws NullPointerException if the key or factory is null
+     * @throws IllegalArgumentException for a duplicate key or equal endpoints
+     * @throws IllegalStateException if closed, off the server thread or inside a physics step
+     */
     public <H extends PhysicsConstraintHandle> Link<H> create(
             ResourceLocation key,
             UUID first,
@@ -53,6 +99,12 @@ public final class NativeConstraints
         return link;
     }
 
+    /**
+     * Owns one native constraint and replays its settings after recreation. Edit only on the server
+     * thread outside physics steps and this link's factory and settings callbacks.
+     *
+     * @param <H> Sable handle type
+     */
     public final class Link<H extends PhysicsConstraintHandle> extends Entry<ResourceLocation> {
         private final Supplier<? extends PhysicsConstraintConfiguration<H>> factory;
         private Consumer<H> settings;
@@ -69,9 +121,14 @@ public final class NativeConstraints
         }
 
         /**
-         * Replace the writer, replayed at tick end on a live or recreated handle. Omitted
-         * properties retain their values on a live handle. Recreate to clear a setting for which
-         * the native API has no reset operation.
+         * Replaces the settings writer. It runs at tick end on a live or recreated handle. Omitted
+         * settings remain on a live handle. Recreate the link to clear settings without a native
+         * reset operation.
+         *
+         * @param writer callback that configures the borrowed handle without retaining it
+         * @return this link
+         * @throws NullPointerException if the writer is null
+         * @throws IllegalStateException if the link is removed or edits are unsafe
          */
         public Link<H> configure(Consumer<H> writer) {
             ensureEditable();
@@ -80,7 +137,13 @@ public final class NativeConstraints
             return this;
         }
 
-        /** At most one writer per step. Pass null to stop stepping. */
+        /**
+         * Replaces the single per-step callback at the next flush.
+         *
+         * @param writer physics callback or null to disable stepping
+         * @return this link
+         * @throws IllegalStateException if the link is removed or edits are unsafe
+         */
         public Link<H> onStep(Step<H> writer) {
             ensureEditable();
             updater = writer;
@@ -101,6 +164,12 @@ public final class NativeConstraints
                 throw Diagnostic.state("removed_constraint", "Removed constraint");
         }
 
+        /**
+         * Unregisters this link and schedules native cleanup. Repeated calls while the level is
+         * open are harmless.
+         *
+         * @throws IllegalStateException if the service is closed or edits are unsafe
+         */
         public void remove() {
             checkWriter();
             retire(this, diagnostic());

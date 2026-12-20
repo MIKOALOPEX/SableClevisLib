@@ -38,6 +38,10 @@ public final class PhysicsWorld {
 
     private PhysicsWorld() {}
 
+    /**
+     * Registers the shared NeoForge listeners once during mod initialization. The library entry
+     * point calls this automatically.
+     */
     public static synchronized void install() {
         if (installed) return;
         installed = true;

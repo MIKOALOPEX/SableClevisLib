@@ -17,6 +17,12 @@ public final class ProbeBootstrap {
 
     private static Boolean enabled;
 
+    /**
+     * Installs the tools when a compatible LDLib2 is present and the startup setting allows it.
+     *
+     * @param bus mod event bus for tool registration
+     * @param container probe mod container that owns the startup configuration
+     */
     public ProbeBootstrap(IEventBus bus, ModContainer container) {
         if (enabled(container)) ProbeMod.install(bus);
     }
