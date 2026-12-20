@@ -1,0 +1,32 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+neoForge { version = '21.1.248' }
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.ryanhcode.dev/releases' } }
+        filter {
+            includeGroup 'dev.ryanhcode.sable'
+            includeGroup 'dev.ryanhcode.sable-companion'
+        }
+    }
+}
+
+// Intentionally no project dependency, shared sources, or local classes directory.
+def clevis = file(providers.gradleProperty('clevisJar').getOrElse('libs/sableclevislib.jar'))
+dependencies {
+    compileOnly files(clevis)
+    compileOnly('dev.ryanhcode.sable:sable-neoforge-1.21.1:2.0.5') { transitive = false }
+    compileOnly('dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:1.6.0') { transitive = false }
+}
+
+tasks.named('compileJava') {
+    options.encoding = 'UTF-8'
+    doFirst {
+        if (!clevis.isFile() || !clevis.name.endsWith('.jar'))
+            throw new GradleException('Place SableClevisLib in libs/sableclevislib.jar or set -PclevisJar to the JAR file.')
+    }
+}

@@ -1,0 +1,70 @@
+plugins { id 'java-library' }
+
+group = rootProject.group
+version = rootProject.version
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.firstdark.dev/snapshots' } }
+        filter { includeGroup 'com.lowdragmc.ldlib2' }
+    }
+}
+
+// Compile shared handlers before the client. A reference back into the GUI fails compilation.
+sourceSets {
+    client {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+dependencies {
+    // Compile against the library classes, never its finished JAR (which embeds this project).
+    compileOnly rootProject.sourceSets.main.output
+    compileOnly files(rootProject.sourceSets.main.compileClasspath)
+    clientCompileOnly("com.lowdragmc.ldlib2:ldlib2-neoforge-${minecraft_version}:${ldlib_version}:all") { transitive = false }
+}
+
+processResources {
+    inputs.property('mod_version', mod_version)
+    filesMatching('META-INF/neoforge.mods.toml') { expand(mod_version: project.version) }
+}
+
+jar {
+    from sourceSets.client.output
+    manifest.attributes('Automatic-Module-Name': 'com.mikoalopex.clevisprobe')
+}
+
+// Keep both player languages in sync with the library's stable diagnostics.
+def languages = file('src/main/resources/assets/sableclevistest/lang')
+def libraryJava = rootProject.fileTree('src/main/java') { include '**/*.java' }
+tasks.register('checkLanguages') {
+    group = 'verification'
+    inputs.dir(languages)
+    inputs.files(libraryJava)
+    doLast {
+        def json = new groovy.json.JsonSlurper()
+        def en = json.parse(new File(languages, 'en_us.json'), 'UTF-8')
+        def zh = json.parse(new File(languages, 'zh_cn.json'), 'UTF-8')
+        if (en.keySet() != zh.keySet()) {
+            throw new GradleException("Unpaired language keys: " +
+                    ((en.keySet() - zh.keySet()) + (zh.keySet() - en.keySet())))
+        }
+        def prefix = 'sableclevistest.error.api.'
+        def codes = [] as Set
+        def id = ~/Diagnostic\.(?:(?:of|state|invalid)\(\s*|require\(\s*\w+,\s*)"([a-z0-9_]+)"/
+        libraryJava.each { source ->
+            (source.getText('UTF-8') =~ id).each { match, code -> codes.add(prefix + code) }
+        }
+        def keys = en.keySet().findAll { it.startsWith(prefix) } as Set
+        if (keys != codes) {
+            throw new GradleException("Missing diagnostics: ${codes - keys}, unused: ${keys - codes}")
+        }
+        keys.each { key ->
+            if (en[key].count('%s') != zh[key].count('%s')) {
+                throw new GradleException("Different argument counts for $key")
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn 'checkLanguages' }

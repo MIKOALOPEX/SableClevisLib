@@ -1,0 +1,108 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+
+group = 'com.mikoalopex'
+version = mod_version
+base.archivesName = mod_id
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+allprojects {
+    tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+    tasks.withType(Jar).configureEach {
+        from(rootProject.file('LICENSE')) { into 'META-INF' }
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+}
+
+evaluationDependsOn(':clevisprobe')
+def probe = project(':clevisprobe')
+def sableArtifact = "dev.ryanhcode.sable:sable-neoforge-${minecraft_version}:${sable_compile_version}"
+
+neoForge {
+    version = project.neo_version
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+        sableclevistest {
+            sourceSet probe.sourceSets.main
+            sourceSet probe.sourceSets.client
+        }
+    }
+    runs {
+        client {
+            client()
+            gameDirectory = file('run/client')
+        }
+        server {
+            server()
+            gameDirectory = file('run/server')
+            programArgument '--nogui'
+        }
+    }
+}
+
+processResources {
+    def metadata = [mod_id: mod_id, mod_version: mod_version, minecraft_version: minecraft_version,
+                    sable_version_range: sable_version_range]
+    inputs.properties(metadata)
+    filesMatching('META-INF/neoforge.mods.toml') { expand(metadata) }
+}
+
+configurations {
+    javaFormatter
+    gameMods
+}
+
+repositories {
+    exclusiveContent {
+        forRepository { mavenCentral() }
+        filter { includeGroup 'com.google.googlejavaformat' }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.firstdark.dev/snapshots' } }
+        filter { includeGroup 'com.lowdragmc.ldlib2' }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.ryanhcode.dev/releases' } }
+        filter {
+            includeGroup 'dev.ryanhcode.sable'
+            includeGroup 'dev.ryanhcode.sable-companion'
+        }
+    }
+}
+
+dependencies {
+    compileOnly(sableArtifact) { transitive = false }
+    compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:1.6.0") { transitive = false }
+    jarJar project(':clevisprobe')
+
+    gameMods(sableArtifact) { transitive = false }
+    gameMods("com.lowdragmc.ldlib2:ldlib2-neoforge-${minecraft_version}:${ldlib_version}:all") { transitive = false }
+    javaFormatter('com.google.googlejavaformat:google-java-format:1.25.2:all-deps') { transitive = false }
+}
+
+// Include dependencies in the development launcher without exporting them to consumers.
+configurations.runtimeClasspath.extendsFrom(configurations.gameMods)
+
+def javaSources = files(sourceSets.main.allJava, probe.sourceSets.main.allJava,
+        probe.sourceSets.client.allJava, fileTree('examples/consumer/src/main/java') { include '**/*.java' })
+
+['formatJava', 'checkJavaFormat'].each { taskName ->
+    tasks.register(taskName, JavaExec) {
+        group = 'formatting'
+        description = taskName == 'formatJava' ? 'Format all Java sources.' : 'Verify Java source formatting.'
+        classpath = configurations.javaFormatter
+        mainClass = 'com.google.googlejavaformat.java.Main'
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+        ['api', 'code', 'file', 'main', 'parser', 'tree', 'util'].each { pkg ->
+            jvmArgs "--add-exports=jdk.compiler/com.sun.tools.javac.$pkg=ALL-UNNAMED"
+        }
+        args '--aosp', '--skip-reflowing-long-strings'
+        args taskName == 'formatJava' ? ['--replace'] : ['--dry-run', '--set-exit-if-changed']
+        args javaSources.files.collect { relativePath(it) }.sort()
+    }
+}

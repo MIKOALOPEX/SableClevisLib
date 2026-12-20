@@ -1,0 +1,224 @@
+package example.clevis;
+
+import static com.mikoalopex.sableclevislib.api.Joint.Axis.RX;
+import static com.mikoalopex.sableclevislib.api.Joint.Axis.RY;
+import static com.mikoalopex.sableclevislib.api.Joint.Axis.RZ;
+import static com.mikoalopex.sableclevislib.api.Joint.Axis.TX;
+
+import static dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis.ANGULAR_Y;
+import static dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis.ANGULAR_Z;
+import static dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis.LINEAR_X;
+import static dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis.LINEAR_Y;
+import static dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis.LINEAR_Z;
+
+import com.mikoalopex.sableclevislib.api.Anchor;
+import com.mikoalopex.sableclevislib.api.AngleArc;
+import com.mikoalopex.sableclevislib.api.Attraction;
+import com.mikoalopex.sableclevislib.api.Clevis;
+import com.mikoalopex.sableclevislib.api.CollisionGroups;
+import com.mikoalopex.sableclevislib.api.ConnectionGraph;
+import com.mikoalopex.sableclevislib.api.Joint;
+import com.mikoalopex.sableclevislib.api.JointActions;
+import com.mikoalopex.sableclevislib.api.JointGroup;
+import com.mikoalopex.sableclevislib.api.JointRef;
+import com.mikoalopex.sableclevislib.api.JointSelection;
+import com.mikoalopex.sableclevislib.api.Joints;
+import com.mikoalopex.sableclevislib.api.Mount;
+import com.mikoalopex.sableclevislib.api.RailPath;
+import com.mikoalopex.sableclevislib.api.RopeSpec;
+import com.mikoalopex.sableclevislib.api.RopeTransfer;
+import com.mikoalopex.sableclevislib.api.RotationLayers;
+import com.mikoalopex.sableclevislib.api.Weld;
+import com.mikoalopex.sableclevislib.core.NativeConstraints;
+
+import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
+import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintHandle;
+
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+
+import org.joml.Vector3d;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Builds composed constraints on the server using the public API. */
+public final class Consumer {
+    public static final ResourceLocation OWNER =
+            ResourceLocation.fromNamespaceAndPath("example", "lift");
+    public static final Clevis.Key KEY = new Clevis.Key(OWNER, "carriage");
+
+    private Consumer() {}
+
+    /** Call before declaring any joints for this owner, once per level if persistence is wanted. */
+    public static void openStore(ServerLevel level) {
+        Clevis.in(level).persist(OWNER, "lift");
+    }
+
+    /** Align the two reference frames at the picked pivot without moving the carriage. */
+    public static JointRef attach(ServerLevel level, Anchor pivot, Anchor carriage) {
+        var joint =
+                Mount.shared(pivot, carriage)
+                        .bind(level, (a, b) -> Joints.open(a, b, TX, RX).limit(TX, -2, 2));
+        return Clevis.in(level).declare(KEY, joint);
+    }
+
+    /**
+     * Single joint including the travel limit and motor. No second constraint or intermediate body.
+     */
+    public static JointRef limitedWeld(ServerLevel level, Anchor base, Anchor moving) {
+        var motion =
+                JointActions.NONE.rotation(
+                        RY,
+                        new Joint.Range(0, Math.toRadians(20)),
+                        new Joint.Drive(Math.toRadians(10), 500, 40, 1000));
+        return Clevis.in(level).weld(Clevis.Key.fresh(OWNER), base, moving, Weld.DEFAULT, motion);
+    }
+
+    public static JointRef ball(ServerLevel level, Anchor pivot, Anchor other) {
+        return Clevis.in(level)
+                .connect(Clevis.Key.fresh(OWNER), pivot, other, JointActions.freeRotation());
+    }
+
+    /**
+     * Parent X can turn through the whole circle. Its local Z stop changes at -15 and +15 degrees.
+     */
+    public static JointRef layeredRotation(ServerLevel level, Anchor a, Anchor b, boolean weld) {
+        var limits =
+                new RotationLayers(
+                        RX,
+                        RZ,
+                        List.of(
+                                RotationLayers.Band.degrees(-15, 15, 0, 45),
+                                RotationLayers.Band.degrees(15, -15, 0, 60)),
+                        RotationLayers.Overlap.REJECT);
+        var actions = JointActions.NONE.layered(limits);
+        var key = Clevis.Key.fresh(OWNER);
+        return weld
+                ? Clevis.in(level).weld(key, a, b, Weld.DEFAULT, actions)
+                : Clevis.in(level).connect(key, a, b, actions);
+    }
+
+    /** X carries Z. The active Z interval chooses the final local Y limits. */
+    public static JointActions nestedRotation() {
+        var turns =
+                new RotationLayers(
+                        RZ,
+                        RY,
+                        List.of(
+                                RotationLayers.Band.degrees(0, 25, 0, 10),
+                                RotationLayers.Band.degrees(25, 60, 0, 40)),
+                        RotationLayers.Overlap.REJECT);
+        return JointActions.NONE.layered(
+                new RotationLayers(
+                        RX,
+                        RZ,
+                        List.of(RotationLayers.Band.branch(AngleArc.FULL, turns)),
+                        RotationLayers.Overlap.REJECT));
+    }
+
+    /** Travel and rotation share a logical record. X carries Z, then Z carries Y. */
+    public static Joint rotatingCarriage(Anchor host, Anchor carriage, RailPath path) {
+        return Joints.track(host, carriage, path).withLayers(nestedRotation().layers());
+    }
+
+    /** The pivot's world X direction at creation is the neutral axis. Twist stays free. */
+    public static JointGroup cone(
+            ServerLevel level, Anchor pivot, Anchor other, double halfAngleDegrees) {
+        if (!(halfAngleDegrees > 0 && halfAngleDegrees < 180))
+            throw new IllegalArgumentException("Expected 0 < angle < 180");
+        var moving = Mount.shared(pivot, other).alignedSecond(level);
+        var ball = JointActions.freeRotation().between(pivot, moving).contacts(false);
+        double maxGap = 2 * Math.sin(Math.toRadians(halfAngleDegrees) / 2);
+        var rim =
+                Joints.distance(unitTip(level, pivot), unitTip(level, moving), 0, maxGap)
+                        .contacts(false);
+        return Clevis.in(level)
+                .createGroup(
+                        OWNER,
+                        Map.of(
+                                Clevis.Key.fresh(OWNER).slot(),
+                                ball,
+                                Clevis.Key.fresh(OWNER).slot(),
+                                rim));
+    }
+
+    private static Anchor unitTip(ServerLevel level, Anchor origin) {
+        var direction = origin.frame().transformPositiveX(new Vector3d());
+        return Anchor.local(level, origin.body(), origin.point().add(direction), origin.frame());
+    }
+
+    public static JointRef alignFaces(ServerLevel level, Anchor a, Anchor b) {
+        return Clevis.in(level)
+                .attract(Clevis.Key.fresh(OWNER), a, b, Attraction.DEFAULT.exact(Math.PI / 2));
+    }
+
+    public static JointRef attract(ServerLevel level, Anchor a, Anchor b) {
+        return attract(level, a, b, Attraction.Mode.POINT);
+    }
+
+    public static JointRef attract(ServerLevel level, Anchor a, Anchor b, Attraction.Mode mode) {
+        return Clevis.in(level)
+                .attract(Clevis.Key.fresh(OWNER), a, b, Attraction.DEFAULT.withMode(mode));
+    }
+
+    public static JointRef cable(ServerLevel level, Anchor end, Anchor guide) {
+        var spec = new RopeSpec(6, 6, 1, 0.125, RopeSpec.End.B);
+        return Clevis.in(level).create(Clevis.Key.fresh(OWNER), Joints.rope(end, guide, spec));
+    }
+
+    public static void slide(JointRef releasingLength, JointRef receivingLength) {
+        RopeTransfer.move(releasingLength, receivingLength, 1, 2);
+    }
+
+    /** Remove only attached exclusions from this selection. No machine joint is deleted. */
+    public static JointSelection.Result allowContacts(ServerLevel level, JointSelection selection) {
+        return Clevis.in(level)
+                .collisions(OWNER)
+                .change(selection, CollisionGroups.Source.JOINT, false)
+                .apply();
+    }
+
+    public static void adjust(ServerLevel level, double max) {
+        Clevis.in(level).find(KEY).orElseThrow().edit(j -> j.limit(TX, -2, max));
+    }
+
+    public static ConnectionGraph inspect(ServerLevel level) {
+        return Clevis.in(level).graph(OWNER);
+    }
+
+    public static void remove(ServerLevel level) {
+        Clevis.in(level).find(KEY).ifPresent(JointRef::remove);
+    }
+
+    /** Alternative raw implementation. Supply aligned, local frames in this level. */
+    public static NativeConstraints.Link<GenericConstraintHandle> raw(
+            ServerLevel level, Anchor a, Anchor b) {
+        if (!a.dimension().equals(level.dimension().location().toString())
+                || !a.dimension().equals(b.dimension()))
+            throw new IllegalArgumentException("Wrong level");
+        return NativeConstraints.in(level)
+                .create(
+                        OWNER,
+                        a.body(),
+                        b.body(),
+                        () ->
+                                new GenericConstraintConfiguration(
+                                        a.point(),
+                                        b.point(),
+                                        a.frame(),
+                                        b.frame(),
+                                        Set.of(LINEAR_Y, LINEAR_Z, ANGULAR_Y, ANGULAR_Z)))
+                .configure(h -> h.setLimit(LINEAR_X, -2, 2));
+    }
+
+    public static void adjustRaw(NativeConstraints.Link<GenericConstraintHandle> link, double max) {
+        var range = new Joint.Range(-2, max);
+        link.configure(h -> h.setLimit(LINEAR_X, range.min(), range.max()));
+    }
+
+    public static void removeRaw(ServerLevel level) {
+        NativeConstraints.in(level).find(OWNER).ifPresent(link -> link.remove());
+    }
+}

@@ -1,0 +1,25 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="sableclevistest"
+version="${mod_version}"
+displayName="Sable Clevis Probe"
+authors="MIKOALOPEX"
+description="Optional configuration wand, commands and visual guides for Sable Clevis Lib."
+
+[[dependencies.sableclevistest]]
+modId="sableclevislib"
+type="required"
+versionRange="[${mod_version}]"
+ordering="AFTER"
+side="BOTH"
+
+# Leave older versions loadable. The entry point only starts the tool with a compatible LDLib2.
+[[dependencies.sableclevistest]]
+modId="ldlib2"
+type="optional"
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"

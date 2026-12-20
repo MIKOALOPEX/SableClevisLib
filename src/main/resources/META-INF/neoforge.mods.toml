@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="Sable Clevis Lib"
+authors="MIKOALOPEX"
+description="Create and manage physics constraints for Sable bodies and the world."
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+type="required"
+versionRange="[${minecraft_version}]"
+
+[[dependencies.${mod_id}]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.228,)"
+
+[[dependencies.${mod_id}]]
+modId="sable"
+type="required"
+versionRange="${sable_version_range}"
+ordering="AFTER"
+side="BOTH"

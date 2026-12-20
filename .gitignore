@@ -1,0 +1,65 @@
+# Keep the repository limited to distributable source, build files and guides.
+*
+!/.gitignore
+!/.editorconfig
+!/.gitattributes
+!/LICENSE
+!/README.md
+!/build.gradle
+!/gradle.properties
+!/settings.gradle
+!/gradlew
+!/gradlew.bat
+!/gradle/
+!/gradle/wrapper/
+!/gradle/wrapper/gradle-wrapper.jar
+!/gradle/wrapper/gradle-wrapper.properties
+!/gradle/wrapper/LICENSE
+
+# Library
+!/src/
+!/src/main/
+!/src/main/java/
+!/src/main/java/**/
+!/src/main/java/**/*.java
+!/src/main/resources/
+!/src/main/resources/META-INF/
+!/src/main/resources/META-INF/neoforge.mods.toml
+
+# Embedded tools
+!/clevisprobe/
+!/clevisprobe/build.gradle
+!/clevisprobe/src/
+!/clevisprobe/src/client/
+!/clevisprobe/src/client/java/
+!/clevisprobe/src/client/java/**/
+!/clevisprobe/src/client/java/**/*.java
+!/clevisprobe/src/main/
+!/clevisprobe/src/main/java/
+!/clevisprobe/src/main/java/**/
+!/clevisprobe/src/main/java/**/*.java
+!/clevisprobe/src/main/resources/
+!/clevisprobe/src/main/resources/META-INF/
+!/clevisprobe/src/main/resources/META-INF/neoforge.mods.toml
+!/clevisprobe/src/main/resources/assets/
+!/clevisprobe/src/main/resources/assets/**/
+!/clevisprobe/src/main/resources/assets/sableclevistest/**/*.json
+
+# Player and developer documentation
+!/docs/
+!/docs/PLAYER_GUIDE.md
+!/docs/API.md
+!/examples/
+!/examples/consumer/
+!/examples/consumer/README.md
+!/examples/consumer/build.gradle
+!/examples/consumer/settings.gradle
+!/examples/consumer/src/
+!/examples/consumer/src/main/
+!/examples/consumer/src/main/java/
+!/examples/consumer/src/main/java/**/
+!/examples/consumer/src/main/java/example/clevis/Consumer.java
+
+# Only published builds belong in release.
+!/release/
+!/release/sableclevislib-*-release.jar
