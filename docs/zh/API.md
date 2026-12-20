@@ -1,23 +1,23 @@
 # SableClevisLib 开发者接入指南
 
-简体中文 · [English](en/API.md)
+简体中文 · [English](../en/API.md)
 
 [接入](#接入) · [概念与单位](#概念与单位) · [生命周期](#生命周期) · [任务索引](#任务索引) · [约束组合](#约束组合) · [错误处理](#错误处理) · [兼容性](#兼容性)
 
 ## 接入
 
-以下示例直接调用 SableClevisLib 的 Java API。把主 JAR 放进模组项目的 `libs` 目录，命名为 `sableclevislib.jar`。在 Gradle 的 `dependencies` 中加入 `compileOnly files('libs/sableclevislib.jar')`，并配置 Sable 的编译依赖。完整配置见[示例工程](../examples/consumer/build.gradle)。运行这些示例时，游戏中需要安装 Sable 和本库。
+以下示例直接调用 SableClevisLib 的 Java API。把主 JAR 放进模组项目的 `libs` 目录，命名为 `sableclevislib.jar`。在 Gradle 的 `dependencies` 中加入 `compileOnly files('libs/sableclevislib.jar')`，并配置 Sable 的编译依赖。完整配置见[示例工程](../../examples/consumer/build.gradle)。运行这些示例时，游戏中需要安装 Sable 和本库。
 
 请按模组实际运行需要配置依赖。仅复用源码且可以独立运行时，无需将 `sableclevislib` 列为前置。若仅部分功能调用本库，可在检测到本库后再加载相应适配器。[来源署名](ARCHITECTURE.md#署名与再分发)与依赖配置相互独立。
 
-将同一版本的 `-javadoc.jar` 关联到 IDE，可以查看每个公开类型和方法的签名、参数单位、前置条件及异常。可直接编译的完整用法见 [Consumer.java](../examples/consumer/src/main/java/example/clevis/Consumer.java) 和[编译步骤](../examples/consumer/README.md)。示例没有注册模组或物品。下文的代码片段分别说明独立任务，请按需选用。
+将同一版本的 `-javadoc.jar` 关联到 IDE，可以查看每个公开类型和方法的签名、参数单位、前置条件及异常。可直接编译的完整用法见 [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java) 和[编译步骤](../../examples/consumer/README.md)。示例没有注册模组或物品。下文的代码片段分别说明独立任务，请按需选用。
 
 ## 概念与单位
 
 | 入口 | 用途 |
 |---|---|
-| [NativeConstraints](../src/main/java/com/mikoalopex/sableclevislib/core/NativeConstraints.java) | 直接提交 Sable 原生配置，在回调中操作当前句柄 |
-| [Clevis](../src/main/java/com/mikoalopex/sableclevislib/api/Clevis.java) | 组合动作，管理挂点、装配、路径、绳索、重试和持久化 |
+| [NativeConstraints](../../src/main/java/com/mikoalopex/sableclevislib/core/NativeConstraints.java) | 直接提交 Sable 原生配置，在回调中操作当前句柄 |
+| [Clevis](../../src/main/java/com/mikoalopex/sableclevislib/api/Clevis.java) | 组合动作，管理挂点、装配、路径、绳索、重试和持久化 |
 
 两个入口按维度分别管理记录。创建和查询请使用同一个入口。原生回调借出的句柄仅限当前回调内使用。创建、编辑和删除须在服务端线程执行，避开物理步。不要跨维度、跨重载保存服务或原生句柄。
 
@@ -95,7 +95,7 @@ var subscription = service.listen(change -> {
 subscription.close();
 ```
 
-`Clevis.in(level)` 负责当前维度。单条操作返回 [JointRef](../src/main/java/com/mikoalopex/sableclevislib/api/JointRef.java)，用 `ref.phase()` 读取 `ConstraintSet.Phase`。查询快照和连接图也使用 `phase()`。`createGroup` 返回 [JointGroup](../src/main/java/com/mikoalopex/sableclevislib/api/JointGroup.java)，首次建立时所有成员一起成功或一起撤销。建立后，成员可独立编辑和移除。
+`Clevis.in(level)` 负责当前维度。单条操作返回 [JointRef](../../src/main/java/com/mikoalopex/sableclevislib/api/JointRef.java)，用 `ref.phase()` 读取 `ConstraintSet.Phase`。查询快照和连接图也使用 `phase()`。`createGroup` 返回 [JointGroup](../../src/main/java/com/mikoalopex/sableclevislib/api/JointGroup.java)，首次建立时所有成员一起成功或一起撤销。建立后，成员可独立编辑和移除。
 
 所有 `ConstraintSet` 子类均可监听。通知在本批更新完成后发出，回调时条目可能已经进入下一状态。维度关闭会释放订阅。`membershipRevision()` 只计增删，`topologyRevision()` 还跟踪端点变化。两者都不能检测纯参数修改。
 
@@ -166,7 +166,7 @@ requests 和 change 限定为同一维度和 owner，过滤绳索和临时吸附
 
 ## 装配与柔性约束
 
-[Java 示例](../examples/consumer/src/main/java/example/clevis/Consumer.java) 中的每个方法展示一个独立操作。在下面的代码中，`a`、`b` 是两个选中的挂点，`service` 和 `owner` 沿用[创建与跟踪](#创建与跟踪)中的定义。
+[Java 示例](../../examples/consumer/src/main/java/example/clevis/Consumer.java) 中的每个方法展示一个独立操作。在下面的代码中，`a`、`b` 是两个选中的挂点，`service` 和 `owner` 沿用[创建与跟踪](#创建与跟踪)中的定义。
 
 ```java
 // Use two selected anchors on the server thread.
@@ -355,7 +355,7 @@ var updated = plan.withFreedoms(axes);
 
 `ref.diagnostic()` 和 `group.failure()` 在没有失败时返回 `null`，重新提交会清空条目上一次失败的信息。批量结果的 `failures()` 按 `Clevis.Key` 保存每项的诊断。工具按 `sableclevistest.error.api.<code>` 查找译文，再按顺序填入参数。没有对应译文的外部错误显示通用提示。
 
-库的异常和日志使用英文。玩家界面的语言资源位于 [lang](../clevisprobe/src/main/resources/assets/sableclevistest/lang/)，包括 `zh_cn.json` 和 `en_us.json`。客户端通过游戏语言系统读取界面文字，服务端按接收玩家的语言生成命令、选区和操作反馈。其他语言回退到英文。翻译时须保留命令、参数和格式占位符。
+库的异常和日志使用英文。玩家界面的语言资源位于 [lang](../../clevisprobe/src/main/resources/assets/sableclevistest/lang/)，包括 `zh_cn.json` 和 `en_us.json`。客户端通过游戏语言系统读取界面文字，服务端按接收玩家的语言生成命令、选区和操作反馈。其他语言回退到英文。翻译时须保留命令、参数和格式占位符。
 
 ## 兼容性
 
@@ -367,11 +367,11 @@ var updated = plan.withFreedoms(axes);
 
 ### 运行环境
 
-最低依赖与可选集成见 [README](../README.md)。调用方编译及运行时使用同一版本的主包和匹配的 Javadoc。需要条件加载时，将引用可选模组的代码隔离在独立适配器中。
+最低依赖与可选集成见 [README](../../README.md)。调用方编译及运行时使用同一版本的主包和匹配的 Javadoc。需要条件加载时，将引用可选模组的代码隔离在独立适配器中。
 
 ### 蓝图接入
 
-[兼容层](../compat/src/main/java/com/mikoalopex/sableclevislib/compat/)独立编译。两个适配器可独立加载，复用同一套挂点换算、筛选和成组恢复逻辑。
+[兼容层](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/)独立编译。两个适配器可独立加载，复用同一套挂点换算、筛选和成组恢复逻辑。
 
 - Sable Photomancy 1.0.1 及以上通过蓝图事件接入，Synaxis 通过同一套事件管理自己的数据。
 - Create 6.0.10 及以上通过独立的 Create 兼容包接入蓝图与笔、创造放置和蓝图大炮。只在 Create 可用时应用对应的 Mixin。无需安装 Photomancy 或 Synaxis。Create 蓝图中的其他模组数据由对应模组处理。

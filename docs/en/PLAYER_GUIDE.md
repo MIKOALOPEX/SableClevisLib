@@ -1,6 +1,6 @@
 # SableClevisLib player guide
 
-English · [简体中文](../PLAYER_GUIDE.md)
+English · [简体中文](../zh/PLAYER_GUIDE.md)
 
 [Getting started](#getting-started) · [Creating and editing](#creating-and-editing) · [Selection and collisions](#selection-and-collisions) · [Copying builds](#copying-builds) · [Commands and permissions](#commands-and-permissions) · [Quick reference](#quick-reference) · [Troubleshooting](#troubleshooting)
 

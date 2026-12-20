@@ -9,14 +9,14 @@
 
 To keep the JAR elsewhere, pass `-PclevisJar=path/to/library.jar`. Relative paths start in `examples/consumer/`.
 
-For a source checkout, run these commands from the repository root with JDK 21. On Windows, use `gradlew.bat` in place of `./gradlew`.
+For a source checkout, run these commands from the repository root with JDK 21. Replace `<version>` with the version you are using, including any suffix. For the current build, use `mod_version` from [gradle.properties](../../gradle.properties). On Windows, use `.\gradlew.bat` in place of `./gradlew`.
 
 ```sh
 ./gradlew :assemble
-./gradlew -p examples/consumer compileJava -PclevisJar=../../build/libs/sableclevislib-0.1.0.jar
+./gradlew -p examples/consumer compileJava "-PclevisJar=../../build/libs/sableclevislib-<version>.jar"
 ```
 
-Match the file name to the build. Attach the corresponding `-javadoc.jar` in your IDE. Only the main JAR belongs on the compile classpath or in the game.
+Attach the corresponding `-javadoc.jar` in your IDE. Only the main JAR belongs on the compile classpath or in the game.
 
 ## Choose an example
 
@@ -37,4 +37,4 @@ Match the file name to the build. Attach the corresponding `-javadoc.jar` in you
 
 Call `registerDoors` during mod setup and `openDoors` in each source and destination level before loading or creating doors. Run level operations on the server thread outside physics callbacks. Choose one implementation for each mechanism and replace the example owner and keys with your own. To persist declarations, call `openStore` once per server level before creating any constraints for that owner.
 
-[API guide](../../docs/en/API.md) · [中文 API 指南](../../docs/API.md) · [Attribution](../../docs/en/ARCHITECTURE.md#attribution-and-redistribution) · [License](../../LICENSE)
+[API guide](../../docs/en/API.md) · [中文 API 指南](../../docs/zh/API.md) · [Attribution](../../docs/en/ARCHITECTURE.md#attribution-and-redistribution) · [License](../../LICENSE)

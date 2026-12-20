@@ -61,9 +61,10 @@
 
 # Player and developer documentation
 !/docs/
-!/docs/PLAYER_GUIDE.md
-!/docs/API.md
-!/docs/ARCHITECTURE.md
+!/docs/zh/
+!/docs/zh/PLAYER_GUIDE.md
+!/docs/zh/API.md
+!/docs/zh/ARCHITECTURE.md
 !/docs/en/
 !/docs/en/PLAYER_GUIDE.md
 !/docs/en/API.md

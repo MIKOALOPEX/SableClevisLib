@@ -1,10 +1,10 @@
 # SableClevisLib 项目结构与打包
 
-简体中文 · [English](en/ARCHITECTURE.md)
+简体中文 · [English](../en/ARCHITECTURE.md)
 
 [源码分层](#源码分层) · [发布文件](#发布文件) · [适配层边界](#适配层边界) · [构建与开发运行](#构建与开发运行) · [署名与再分发](#署名与再分发)
 
-玩家和调用 API 的模组都使用同一个主 JAR。安装条件见 [README](../README.md)，调用约定见 [API 指南](API.md)。
+玩家和调用 API 的模组都使用同一个主 JAR。安装条件见 [README](../../README.md)，调用约定见 [API 指南](API.md)。
 
 ## 源码分层
 
@@ -39,7 +39,8 @@ SableClevisLib/
 │  ├─ src/main/resources/          工具模组信息和中英文语言文件
 │  ├─ src/client/java/             界面、选点和世界渲染
 │  └─ build.gradle                 编译工具及客户端代码
-├─ docs/                           中文玩家和开发者文档
+├─ docs/                           玩家和开发者文档
+│  ├─ zh/                          简体中文版指南
 │  └─ en/                          英文版指南
 ├─ examples/consumer/              独立编译的 API 调用示例
 ├─ build.gradle                    主库与兼容层编译、成品打包
@@ -83,16 +84,16 @@ Sable 是必需的外部依赖。LDLib2、Create、Sable Photomancy 和 Synaxis 
 
 **Create**　`compat/create` 负责蓝图与笔、蓝图台相关文件、创造放置和蓝图大炮。启动时由 `CreateGate` 判断是否应用注入，`Integrations` 在相同版本条件下注册快照请求。
 
-[Mixin 配置](../compat/src/main/resources/sableclevislib.create.mixins.json)只针对 Create 的五个类。客户端通过蓝图与笔取得服务端的约束快照，导出时写入单独的附加数据，读取时复用 Create 已经打开的文件。创造放置和大炮分别在物理体创建后恢复约束。通用打印器、Sable 和原版结构模板均无需本库注入。
+[Mixin 配置](../../compat/src/main/resources/sableclevislib.create.mixins.json)只针对 Create 的五个类。客户端通过蓝图与笔取得服务端的约束快照，导出时写入单独的附加数据，读取时复用 Create 已经打开的文件。创造放置和大炮分别在物理体创建后恢复约束。通用打印器、Sable 和原版结构模板均无需本库注入。
 
 两种蓝图都使用各自原有的结构数据。Clevis 约束不向方块列表添加占位方块或实体，读取时无需加载 Clevis 的 Java 类型。没有安装本库时，结构仍由原蓝图工具处理，附加约束不会生效。大炮打印物理体和断点续建依赖本库。
 
 ## 开发者接入边界
 
-- **原生约束**通过 [NativeConstraints](../src/main/java/com/mikoalopex/sableclevislib/core/NativeConstraints.java) 提交给 Sable。Core 负责管理句柄和物理步，不依赖配置棒或兼容层。
-- **组合约束**通过 [Clevis](../src/main/java/com/mikoalopex/sableclevislib/api/Clevis.java) 创建和管理。[JointSnapshot](../src/main/java/com/mikoalopex/sableclevislib/api/JointSnapshot.java) 提供通用快照与成组恢复，包含当前绳长和独立禁碰批次。`internal` 中的运行实现由库维护。
-- **蓝图复制**由 [compat](../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) 处理保存和放置。Create 和 Photomancy 各自的类型只在对应适配器中使用。公共部分不引用两者。配置棒默认参与，第三方模组可通过 `BlueprintOwners.register(owner)` 登记自己的持久约束。
-- **工具权限**由 [clevisprobe](../clevisprobe/) 管理。其他模组可以直接使用库 API，并自行决定玩家权限。
+- **原生约束**通过 [NativeConstraints](../../src/main/java/com/mikoalopex/sableclevislib/core/NativeConstraints.java) 提交给 Sable。Core 负责管理句柄和物理步，不依赖配置棒或兼容层。
+- **组合约束**通过 [Clevis](../../src/main/java/com/mikoalopex/sableclevislib/api/Clevis.java) 创建和管理。[JointSnapshot](../../src/main/java/com/mikoalopex/sableclevislib/api/JointSnapshot.java) 提供通用快照与成组恢复，包含当前绳长和独立禁碰批次。`internal` 中的运行实现由库维护。
+- **蓝图复制**由 [compat](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) 处理保存和放置。Create 和 Photomancy 各自的类型只在对应适配器中使用。公共部分不引用两者。配置棒默认参与，第三方模组可通过 `BlueprintOwners.register(owner)` 登记自己的持久约束。
+- **工具权限**由 [clevisprobe](../../clevisprobe/) 管理。其他模组可以直接使用库 API，并自行决定玩家权限。
 
 ## 构建与开发运行
 
@@ -107,16 +108,16 @@ Sable 是必需的外部依赖。LDLib2、Create、Sable Photomancy 和 Synaxis 
 | `./gradlew checkJavaFormat` | 检查 Java 格式，不写文件 |
 | `./gradlew formatJava` | 使用项目指定的 Google Java Format AOSP 风格整理源码 |
 
-依赖版本和仓库见 [gradle.properties](../gradle.properties)、[主构建脚本](../build.gradle)和[工具构建脚本](../clevisprobe/build.gradle)。编译时的 Sable 与 LDLib2 版本可以高于最低运行要求。运行门槛只决定是否加载，不能保证未来版本的接口保持不变。
+依赖版本和仓库见 [gradle.properties](../../gradle.properties)、[主构建脚本](../../build.gradle)和[工具构建脚本](../../clevisprobe/build.gradle)。编译时的 Sable 与 LDLib2 版本可以高于最低运行要求。运行门槛只决定是否加载，不能保证未来版本的接口保持不变。
 
 - **编译**　兼容层额外使用 Create、Ponder 和 Photomancy。Gradle 默认从声明的仓库解析依赖。已有 Photomancy JAR 时可传入 `-PphotomancyJar=<文件路径>` 覆盖该依赖。这些第三方模组不打入发布包。
 - **运行**　两个开发任务从源码集加载库、兼容层和工具，并引入 Sable 和 LDLib2。不要向开发目录重复安装本库或内嵌工具。要调试某种蓝图，请在对应运行目录的 `mods/` 下安装该蓝图模组和它所需的其他依赖。
-- **验证调用方**　[独立示例](../examples/consumer/README.md)只引用成品 JAR 和外部编译依赖。它不注册游戏内容，也不会被打入主包。
+- **验证调用方**　[独立示例](../../examples/consumer/README.md)只引用成品 JAR 和外部编译依赖。它不注册游戏内容，也不会被打入主包。
 - **维护文档**　公开签名、单位、参数限制和异常以同一版本的 Javadoc 为准。构建会检查 Javadoc 结构与引用。任务示例放在 [API 指南](API.md)，游戏内步骤与故障排查放在[玩家指南](PLAYER_GUIDE.md)。
 
 ## 署名与再分发
 
-本项目采用 [MIT 许可](../LICENSE)，原作者为 **MIKOALOPEX**。个人使用者、整合包作者和独立开发者都可以复用、修改、分发或出售本项目的代码。**注明出处无需将 SableClevisLib 列为必装前置。** 是否需要单独安装本库，取决于你的模组运行时是否调用它。
+本项目采用 [MIT 许可](../../LICENSE)，原作者为 **MIKOALOPEX**。个人使用者、整合包作者和独立开发者都可以复用、修改、分发或出售本项目的代码。**注明出处无需将 SableClevisLib 列为必装前置。** 是否需要单独安装本库，取决于你的模组运行时是否调用它。
 
 无论免费分发还是付费出售修改版，随本项目的副本或其实质性部分保留 `Copyright (c) 2026 MIKOALOPEX` 和 MIT 许可声明，即已满足署名要求。最简单的做法是随包附上原 `LICENSE`。也可以把这两项声明放入随包提供的第三方许可文件，无需在游戏界面、模组列表或发布页重复标注。
 
@@ -124,4 +125,4 @@ Sable 是必需的外部依赖。LDLib2、Create、Sable Photomancy 和 Synaxis 
 
 > 基于 SableClevisLib，原作者 MIKOALOPEX。
 
-主包、内嵌工具和 Javadoc 包都在 `META-INF/LICENSE` 中包含项目许可。Gradle Wrapper 使用[单独的 Apache 2.0 许可](../gradle/wrapper/LICENSE)。
+主包、内嵌工具和 Javadoc 包都在 `META-INF/LICENSE` 中包含项目许可。Gradle Wrapper 使用[单独的 Apache 2.0 许可](../../gradle/wrapper/LICENSE)。

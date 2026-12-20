@@ -1,6 +1,6 @@
 # SableClevisLib architecture and packaging
 
-English · [简体中文](../ARCHITECTURE.md)
+English · [简体中文](../zh/ARCHITECTURE.md)
 
 [Source layout](#source-layout) · [Release files](#release-files) · [Integration boundaries](#integration-boundaries) · [Choosing an API](#choosing-an-api) · [Building and running from source](#building-and-running-from-source) · [Attribution and redistribution](#attribution-and-redistribution)
 
@@ -39,7 +39,8 @@ SableClevisLib/
 │  ├─ src/main/resources/          Tool metadata and English and Chinese language files
 │  ├─ src/client/java/             Interface, picking and world rendering
 │  └─ build.gradle                 Tool and client compilation
-├─ docs/                           Player and developer guides in Simplified Chinese
+├─ docs/                           Player and developer guides
+│  ├─ zh/                          Simplified Chinese guides
 │  └─ en/                          English guides
 ├─ examples/consumer/              Independently compiled API example
 ├─ build.gradle                    Library and adapter compilation and JAR packaging

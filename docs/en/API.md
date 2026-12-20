@@ -1,6 +1,6 @@
 # SableClevisLib API guide
 
-English · [简体中文](../API.md)
+English · [简体中文](../zh/API.md)
 
 [Setup](#setup) · [Concepts and units](#concepts-and-units) · [Lifecycle](#lifecycle) · [Recipes](#recipes) · [Combining constraints](#combining-constraints) · [Physics steps and performance](#physics-steps-and-performance) · [Error handling](#error-handling) · [Compatibility](#compatibility)
 

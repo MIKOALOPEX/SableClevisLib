@@ -1,12 +1,12 @@
 # SableClevisLib 配置棒使用指南
 
-简体中文 · [English](en/PLAYER_GUIDE.md)
+简体中文 · [English](../en/PLAYER_GUIDE.md)
 
 [安装与操作](#安装与操作) · [新建与编辑](#新建与编辑) · [框选与碰撞](#框选与碰撞) · [蓝图复制](#蓝图复制) · [命令与权限](#命令与权限) · [故障排查](#故障排查)
 
 ## 安装与操作
 
-1. 按 [依赖表](../README.md)安装 Sable 和它所需的模组。将 SableClevisLib 主 JAR 放入游戏的 `mods` 文件夹。`-javadoc.jar` 是开发文档，留在游戏目录外。
+1. 按 [依赖表](../../README.md)安装 Sable 和它所需的模组。将 SableClevisLib 主 JAR 放入游戏的 `mods` 文件夹。`-javadoc.jar` 是开发文档，留在游戏目录外。
 2. 需要配置棒时，安装 **LDLib2 2.2.23 或更高版本**，工具会自动启用。只给其他模组提供物理约束时可以省略 LDLib2。多人游戏请在客户端和服务端使用相同的版本与工具设置。
 3. 要复制装置，安装 Create 或 Sable Photomancy 及其依赖，按所用工具选择[蓝图操作](#蓝图复制)。两种蓝图工具可以分别使用。
 

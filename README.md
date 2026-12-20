@@ -14,7 +14,7 @@ Built for **Minecraft 1.21.1**, **NeoForge 21.1.228+** and **Java 21**. Requires
 
 ## License
 
-[MIT](LICENSE) · Copyright (c) 2026 MIKOALOPEX. Keep the copyright and permission notices with copies or substantial portions of the project. This credits the author, including in paid releases. [Attribution](docs/en/ARCHITECTURE.md#attribution-and-redistribution) does not require listing SableClevisLib as a dependency.
+[MIT](LICENSE) · Copyright (c) 2026 MIKOALOPEX. Keep the copyright and permission notices with copies or substantial portions of the project. This credits the original author, including in paid releases. See [attribution and redistribution](docs/en/ARCHITECTURE.md#attribution-and-redistribution).
 
 ## Development
 
@@ -22,4 +22,4 @@ To call the Java API, compile against the main JAR and Sable. Attach the matchin
 
 English · [Player guide](docs/en/PLAYER_GUIDE.md) · [API guide](docs/en/API.md) · [Architecture and build](docs/en/ARCHITECTURE.md) · [Consumer.java](examples/consumer/src/main/java/example/clevis/Consumer.java)
 
-简体中文 · [玩家指南](docs/PLAYER_GUIDE.md) · [API 指南](docs/API.md) · [源码与构建](docs/ARCHITECTURE.md)
+简体中文 · [玩家指南](docs/zh/PLAYER_GUIDE.md) · [API 指南](docs/zh/API.md) · [源码与构建](docs/zh/ARCHITECTURE.md)
