@@ -34,6 +34,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 import org.lwjgl.glfw.GLFW;
 
@@ -390,7 +391,7 @@ public final class ProbeClient {
         } else if (++idle > 30 && !trail.isEmpty()) trail.removeFirst();
     }
 
-    record Hover(Pose cursor, FacePick.Hit hit, Vector3d du, Vector3d dv) {}
+    record Hover(Pose cursor, FacePick.Hit hit, Vector3d du, Vector3d dv, Quaterniondc bodyAxes) {}
 
     static Hover hover(float partial) {
         var mc = Minecraft.getInstance();
@@ -413,15 +414,19 @@ public final class ProbeClient {
         int u = FacePick.uAxis(picked.face()), v = FacePick.vAxis(picked.face());
         var du = new Vector3d().setComponent(u, 1);
         var dv = new Vector3d().setComponent(v, 1);
+        Quaterniondc bodyAxes = null;
         if (Sable.HELPER.getContaining(world, pos) instanceof ClientSubLevel body) {
             var pose = body.renderPose(partial);
+            bodyAxes = pose.orientation();
             var projected = pose.transformPosition(new Vector3d(point));
             du = pose.transformPosition(du.add(point)).sub(projected);
             dv = pose.transformPosition(dv.add(point)).sub(projected);
             frame.premul(pose.orientation());
             point = projected;
         }
-        return point.isFinite() ? new Hover(new Pose(point, frame, null), picked, du, dv) : null;
+        return point.isFinite()
+                ? new Hover(new Pose(point, frame, null), picked, du, dv, bodyAxes)
+                : null;
     }
 
     private static OverlaySample sampling;

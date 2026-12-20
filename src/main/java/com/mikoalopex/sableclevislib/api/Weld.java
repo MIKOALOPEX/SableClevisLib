@@ -10,6 +10,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.server.level.ServerLevel;
 
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 
 import java.util.Objects;
@@ -107,13 +108,21 @@ public record Weld(
 
     /** Solver frame for face mating. The picked X axes point outwards. */
     public Quaterniond faceFrame(Anchor base, Anchor moving) {
-        var normal = base.frame().transform(new Vector3d(1, 0, 0));
-        var other = moving.frame().transform(new Vector3d(1, 0, 0));
+        return faceFrame(base.frame(), moving.frame(), twistRadians);
+    }
+
+    /** Compute the moving attachment frame from the two local picks, before moving either body. */
+    public static Quaterniond faceFrame(
+            Quaterniondc base, Quaterniondc moving, double twistRadians) {
+        if (!Double.isFinite(twistRadians))
+            throw Diagnostic.invalid("weld_settings", "Weld angle must be finite");
+        var normal = base.transformPositiveX(new Vector3d());
+        var other = moving.transformPositiveX(new Vector3d());
         var relative =
                 new Quaterniond()
                         .rotationAxis(twistRadians, normal.x, normal.y, normal.z)
                         .mul(new Quaterniond().rotationTo(other, new Vector3d(normal).negate()));
-        return relative.invert().mul(base.frame()).normalize();
+        return relative.invert().mul(base).normalize();
     }
 
     /** Interpolate the picked point and attitude, then reconstruct the body origin. */

@@ -7,6 +7,7 @@ import com.mikoalopex.sableclevislib.api.Joint;
 import com.mikoalopex.sableclevislib.api.JointMotion;
 import com.mikoalopex.sableclevislib.api.JointOptions;
 import com.mikoalopex.sableclevislib.api.RailPath;
+import com.mikoalopex.sableclevislib.api.motion.LateralFrame;
 import com.mikoalopex.sableclevislib.api.motion.PathTracker;
 import com.mikoalopex.sableclevislib.core.ConstraintSet.StepResult;
 import com.mikoalopex.sableclevislib.core.Diagnostic;
@@ -28,6 +29,22 @@ final class GuideController {
     private long frameChanges, motorChanges;
     private final Predicate<Vector3d> validOrigin;
     private PathTracker tracker;
+    private final LateralFrame lateral;
+    private final Quaterniond transverse = new Quaterniond(), candidate = new Quaterniond();
+
+    Quaterniond travelFrame() {
+        return lateral == null ? tangent : transverse;
+    }
+
+    private boolean orientLateral(boolean moved) {
+        if (lateral == null) return false;
+        if (!moved && !lateral.dynamic()) return false;
+        lateral.orient(sample, tangent, candidate);
+        if (!moved && Math.abs(candidate.dot(transverse)) > 1 - 1e-13) return false;
+        transverse.set(candidate);
+        return true;
+    }
+
     private RailPath.Cursor sample;
     private final Quaterniond tangent = new Quaterniond(),
             targetFrame = new Quaterniond(),
@@ -44,11 +61,11 @@ final class GuideController {
         var settings = joint.path().settings();
         if (settings.rejoinRate() == 0 || tracker.deviation() < 1e-7) return;
         offset.set(local).sub(sample.point());
-        tangent.transformInverse(offset);
+        travelFrame().transformInverse(offset);
         for (var item : settings.freedoms().items()) {
             if (item.enabled() && !item.angular()) offset.setComponent(item.axis().ordinal(), 0);
         }
-        tangent.transform(offset);
+        travelFrame().transform(offset);
         joining = offset.lengthSquared() > 1e-14;
     }
 
@@ -116,7 +133,8 @@ final class GuideController {
         attitude.set(target);
     }
 
-    GuideController(Predicate<Vector3d> validOrigin) {
+    GuideController(Predicate<Vector3d> validOrigin, LateralFrame lateral) {
+        this.lateral = lateral;
         this.validOrigin = validOrigin;
     }
 
@@ -225,7 +243,8 @@ final class GuideController {
         double length = offset.length(), rate = path.settings().rejoinRate();
         if (rate == 0 || length <= rate * dt) offset.zero();
         else if (length > 0) offset.mul(1 - rate * dt / length);
-        if (initial || length > 0 || converging) {
+        boolean turned = orientLateral(initial);
+        if (initial || length > 0 || converging || turned) {
             orient(path, dt);
             var a = joint.a();
             var b = joint.b();
@@ -234,17 +253,17 @@ final class GuideController {
             if (!validOrigin.test(origin))
                 throw Diagnostic.invalid(
                         "entry_bounds", "Entry point is outside the host's coordinate range");
-            handle.setFrame1(origin, first.mul(tangent));
+            handle.setFrame1(origin, first.mul(travelFrame()));
             second.set(b.qx(), b.qy(), b.qz(), b.qw())
                     .mul(inverse.set(attitude).conjugate())
-                    .mul(tangent);
+                    .mul(travelFrame());
             handle.setFrame2(anchor.set(b.x(), b.y(), b.z()), second);
             changed = true;
             frameChanges++;
             transitions++;
         }
         if (offset.lengthSquared() > 0 || converging || dt <= 0) return StepResult.CONTINUE;
-        inverse.set(tangent).transformInverse(origin.set(local).sub(sample.point()));
+        inverse.set(travelFrame()).transformInverse(origin.set(local).sub(sample.point()));
         for (var item : joint.freedoms().items())
             if (item.enabled() && !item.angular()) origin.setComponent(item.axis().ordinal(), 0);
         return origin.lengthSquared() <= 0.0025 ? StepResult.APPLY : StepResult.CONTINUE;
@@ -257,22 +276,20 @@ final class GuideController {
         var path = guide.path();
         double s = local.x;
         if (path != null) {
-            if (tracker == null) tracker = new PathTracker(path);
+            if (tracker == null) tracker = new PathTracker(path, lateral);
             sample = tracker.update(local, previous);
             s = sample.distance();
             if (beyondLimit(guide, local, s, tracker.deviation())) return StepResult.RELEASE;
-            if (joining
-                    || converging
-                    || Double.isNaN(lastFrame)
-                    || Math.abs(path.delta(s, lastFrame)) > 1e-6) {
+            boolean moved =
+                    joining || Double.isNaN(lastFrame) || Math.abs(path.delta(s, lastFrame)) > 1e-6;
+            if (moved) {
+                var dir = sample.tangent();
+                tangent.rotationTo(1, 0, 0, dir.x(), dir.y(), dir.z());
+            }
+            boolean turned = orientLateral(moved);
+            if (moved || converging || turned) {
                 var a = joint.a();
                 var b = joint.b();
-                boolean moved =
-                        joining
-                                || Double.isNaN(lastFrame)
-                                || Math.abs(path.delta(s, lastFrame)) > 1e-6;
-                var dir = sample.tangent();
-                if (moved) tangent.rotationTo(1, 0, 0, dir.x(), dir.y(), dir.z());
                 if (Double.isNaN(lastFrame)) beginJoin(joint, local);
                 if (joining) advanceJoin(joint, local, dt);
                 orient(path, dt);
@@ -284,13 +301,13 @@ final class GuideController {
                     throw Diagnostic.invalid(
                             "host_bounds", "Path origin outside host coordinate space");
                 // B follows the compiled attitude while X stays aligned to the travel tangent.
-                if (moved) {
-                    handle.setFrame1(origin, first.mul(tangent));
+                if (moved || turned) {
+                    handle.setFrame1(origin, first.mul(travelFrame()));
                     if (!path.closed()) handle.setLimit(X, -s, path.length() - s);
                 }
                 second.set(b.qx(), b.qy(), b.qz(), b.qw())
                         .mul(inverse.set(attitude).conjugate())
-                        .mul(tangent);
+                        .mul(travelFrame());
                 handle.setFrame2(anchor.set(b.x(), b.y(), b.z()), second);
                 changed = true;
                 lastFrame = s;

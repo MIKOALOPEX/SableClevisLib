@@ -19,7 +19,7 @@ import java.util.List;
  */
 record DraftMessage(long revision, List<Step> steps, Capture capture)
         implements CustomPacketPayload {
-    sealed interface Step permits ParameterEdit, AngleChange, RouteMessage, Switch {
+    sealed interface Step permits ParameterEdit, AngleChange, RouteMessage, FrameChange, Switch {
         Joint apply(Joint current);
     }
 
@@ -82,7 +82,9 @@ record DraftMessage(long revision, List<Step> steps, Capture capture)
             bytes +=
                     step instanceof RouteMessage r
                             ? 24 + r.plan().length + r.angles().length()
-                            : step instanceof AngleChange a ? 8 + a.encode().length() : 72;
+                            : step instanceof AngleChange a
+                                    ? 8 + a.encode().length()
+                                    : step instanceof FrameChange f ? 8 + f.encode().length() : 72;
         }
         if (bytes > 60000)
             throw Text.invalid("sableclevistest.draft_message.draft_is_too_large_apply_it");
@@ -120,6 +122,10 @@ record DraftMessage(long revision, List<Step> steps, Capture capture)
                                     buf.writeByte(3);
                                     buf.writeEnum(s);
                                 }
+                                case FrameChange f -> {
+                                    buf.writeByte(4);
+                                    buf.writeUtf(f.encode(), FrameChange.LIMIT);
+                                }
                             }
                     },
                     buf -> {
@@ -138,6 +144,8 @@ record DraftMessage(long revision, List<Step> steps, Capture capture)
                                         case 2 ->
                                                 AngleChange.decode(buf.readUtf(LayerMessage.LIMIT));
                                         case 3 -> buf.readEnum(Switch.class);
+                                        case 4 ->
+                                                FrameChange.decode(buf.readUtf(FrameChange.LIMIT));
                                         default ->
                                                 throw Text.invalid(
                                                         "sableclevistest.draft_message.unknown_edit_operation");
@@ -175,7 +183,11 @@ record DraftMessage(long revision, List<Step> steps, Capture capture)
                     throw Text.invalid(
                             "sableclevistest.draft_message.only_an_active_track_or_path");
                 double position = ref.travel().position();
-                if (j.path() != null && j.path() != ref.request().path()) {
+                boolean axisChanged =
+                        j.path() == null
+                                && !j.movementFrame().equals(ref.request().movementFrame());
+                if (axisChanged
+                        || j.path() != null && !j.path().sameCenterline(ref.request().path())) {
                     var a =
                             j.a().world(player.serverLevel())
                                     .orElseThrow(
@@ -188,13 +200,17 @@ record DraftMessage(long revision, List<Step> steps, Capture capture)
                                             () ->
                                                     Text.state(
                                                             "sableclevistest.draft_message.body_not_loaded"));
-                    var relative = a.frame().transformInverse(b.point().sub(a.point()));
-                    position =
-                            j.path()
-                                    .project(
-                                            relative,
-                                            ref.request().path() == null ? Double.NaN : position)
-                                    .distance();
+                    var relative = j.movementCoordinates(a, b);
+                    if (axisChanged) position = relative.x;
+                    else
+                        position =
+                                j.path()
+                                        .project(
+                                                relative,
+                                                ref.request().path() == null
+                                                        ? Double.NaN
+                                                        : position)
+                                        .distance();
                 }
                 j = j.hold(position);
             } else if (capture == Capture.STOP) {

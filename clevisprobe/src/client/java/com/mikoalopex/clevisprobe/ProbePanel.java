@@ -127,7 +127,8 @@ final class ProbePanel extends Screen {
     }
 
     void place(String command) {
-        if (command.contains("@")) PacketDistributor.sendToServer(new LayerMessage(0, command));
+        if (FrameChange.usesTextPacket(command))
+            PacketDistributor.sendToServer(new LayerMessage(0, command));
         else send(command);
         choose(LIST);
         onClose();

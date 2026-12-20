@@ -8,6 +8,7 @@ import static com.mikoalopex.sableclevislib.api.Joint.Axis.TY;
 import static com.mikoalopex.sableclevislib.api.Joint.Axis.TZ;
 
 import com.mikoalopex.sableclevislib.api.Joint.Axis;
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 import com.mikoalopex.sableclevislib.core.Diagnostic;
 
 import java.util.Collections;
@@ -18,15 +19,33 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Independent motions in one shared pair of anchor frames. Adding a motion opens a direction.
- * Joints.combine instead intersects existing restrictions. No solver objects are created until the
- * resulting joint is submitted.
+ * Independent motions and their linear and angular reference frames. Adding a motion opens a
+ * direction. Joints.combine instead intersects existing restrictions. No solver objects are created
+ * until the resulting joint is submitted.
  */
 public record JointActions(
         Set<Axis> axes,
         Map<Axis, Joint.Range> limits,
         Map<Axis, Joint.Drive> drives,
-        RotationLayers layers) {
+        RotationLayers layers,
+        AxisFrame movementFrame,
+        AxisFrame rotationFrame) {
+    public JointActions(
+            Set<Axis> axes,
+            Map<Axis, Joint.Range> limits,
+            Map<Axis, Joint.Drive> drives,
+            RotationLayers layers) {
+        this(axes, limits, drives, layers, AxisFrame.ANCHOR, AxisFrame.AUTO);
+    }
+
+    public JointActions withMovementFrame(AxisFrame frame) {
+        return new JointActions(axes, limits, drives, layers, frame, rotationFrame);
+    }
+
+    public JointActions withRotationFrame(AxisFrame frame) {
+        return new JointActions(axes, limits, drives, layers, movementFrame, frame);
+    }
+
     public JointActions(
             Set<Axis> axes, Map<Axis, Joint.Range> limits, Map<Axis, Joint.Drive> drives) {
         this(axes, limits, drives, null);
@@ -39,6 +58,10 @@ public record JointActions(
     }
 
     public JointActions {
+        if (movementFrame.space() == AxisFrame.Space.AUTO)
+            throw Diagnostic.invalid("auto_rotation", "Automatic axes apply to rotation only");
+        movementFrame.requireRigid();
+        rotationFrame.requireRigid();
         axes = Set.copyOf(axes);
         limits = Map.copyOf(limits);
         drives = Map.copyOf(drives);
@@ -68,7 +91,13 @@ public record JointActions(
             throw Diagnostic.invalid("rotation_axis", "Select a rotation axis");
         var open = EnumSet.of(axis);
         open.addAll(axes);
-        return new JointActions(open, with(limits, axis, range), with(drives, axis, drive), layers);
+        return new JointActions(
+                open,
+                with(limits, axis, range),
+                with(drives, axis, drive),
+                layers,
+                movementFrame,
+                rotationFrame);
     }
 
     public JointActions layered(RotationLayers settings) {
@@ -77,7 +106,7 @@ public record JointActions(
         open.add(settings.parent());
         if (settings.child() != null) open.add(settings.child());
         if (settings.third() != null) open.add(settings.third());
-        return new JointActions(open, limits, drives, settings);
+        return new JointActions(open, limits, drives, settings, movementFrame, rotationFrame);
     }
 
     public JointActions rotation(Axis axis, double min, double max) {
@@ -107,11 +136,16 @@ public record JointActions(
         requireRigid(joint);
         return switch (joint.kind()) {
             case FIXED -> NONE;
-            case ROTARY -> of(RX);
+            case ROTARY -> of(RX).withRotationFrame(AxisFrame.ANCHOR);
             case FREE -> new JointActions(EnumSet.allOf(Axis.class));
             case GENERIC ->
                     new JointActions(
-                            complement(joint.locked()), Map.of(), Map.of(), joint.layers());
+                            complement(joint.locked()),
+                            Map.of(),
+                            Map.of(),
+                            joint.layers(),
+                            joint.movementFrame(),
+                            joint.rotationChoice());
             default ->
                     throw Diagnostic.invalid(
                             "actions_read_only", "This joint's actions cannot be edited");
@@ -122,14 +156,20 @@ public record JointActions(
         var result = EnumSet.noneOf(Axis.class);
         result.addAll(axes);
         Collections.addAll(result, more);
-        return new JointActions(result, limits, drives, layers);
+        return new JointActions(result, limits, drives, layers, movementFrame, rotationFrame);
     }
 
     public JointActions remove(Axis... removed) {
         var result = EnumSet.noneOf(Axis.class);
         result.addAll(axes);
         for (Axis axis : removed) result.remove(Objects.requireNonNull(axis));
-        return new JointActions(result, retained(result, limits), retained(result, drives), layers);
+        return new JointActions(
+                result,
+                retained(result, limits),
+                retained(result, drives),
+                layers,
+                movementFrame,
+                rotationFrame);
     }
 
     private static Set<Axis> complement(Set<Axis> axes) {
@@ -144,7 +184,7 @@ public record JointActions(
                 a,
                 b,
                 new JointMotion(complement(axes), limits, drives, null, layers),
-                JointOptions.DEFAULT);
+                JointOptions.DEFAULT.withFrames(movementFrame, rotationFrame));
     }
 
     /** Apply the new motions while preserving mounting, load and contact settings. */
@@ -166,7 +206,7 @@ public record JointActions(
                         merged(joint.drives(), drives),
                         joint.guide(),
                         layers == null ? joint.layers() : layers),
-                joint.options());
+                joint.options().withFrames(movementFrame, rotationFrame));
     }
 
     private <T> Map<Axis, T> merged(Map<Axis, T> source, Map<Axis, T> changes) {

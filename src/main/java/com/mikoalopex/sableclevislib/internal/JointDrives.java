@@ -6,9 +6,9 @@ import com.mikoalopex.sableclevislib.api.Joint;
 
 import dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis;
 import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
-import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 
 /** Native motor tuning and angular position references. No body forces are injected. */
 final class JointDrives {
@@ -36,25 +36,17 @@ final class JointDrives {
         return Math.IEEEremainder(next, 2 * Math.PI);
     }
 
+    private final Quaterniond scratch = new Quaterniond();
+
     void spin(
             Joint j,
             PhysicsConstraintHandle handle,
-            ServerSubLevelContainer world,
-            double s,
+            Quaterniond relative,
+            Quaterniondc orientation,
             double dt) {
         var motor = j.drives().get(RX);
-        var a = j.a().world(world.getLevel()).orElseThrow();
-        var b = j.b().world(world.getLevel()).orElseThrow();
-        Quaterniond relative = a.frame().conjugate().mul(b.frame());
-        if (j.path() != null) {
-            var q = GuideController.basis(j.path().at(s).tangent());
-            relative =
-                    new Quaterniond(q)
-                            .conjugate()
-                            .mul(relative)
-                            .mul(j.path().orientation(s).invert())
-                            .mul(q);
-        }
+        if (orientation != null)
+            relative = scratch.set(orientation).conjugate().mul(relative).mul(orientation);
         double measured = Math.IEEEremainder(2 * Math.atan2(relative.x, relative.w), 2 * Math.PI);
         double next = advance(reference, measured, motor.angularRate(), dt, j.limits().get(RX));
         if (!dirty && reference == next) return;

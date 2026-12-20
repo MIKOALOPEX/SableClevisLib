@@ -151,7 +151,10 @@ final class ProbeJointCommands {
     private static Joint reshapePath(Joint j, RailPath path, ServerLevel level) {
         if (j.path() != null) return j.reshape(path.withFreedoms(j.freedoms()));
         if (j.layers() != null) {
-            if (Joints.editableSlider(j)) return Joints.asTrack(j).reshape(path);
+            if (Joints.editableSlider(j)) {
+                var converted = Joints.asTrack(j);
+                return converted.reshape(path.withFreedoms(converted.freedoms()));
+            }
             throw Text.invalid(
                     "sableclevistest.probe_commands.conversion_resets_the_rotation_reference_axis");
         }
@@ -168,7 +171,12 @@ final class ProbeJointCommands {
         var pivot = new Anchor.Pose(b.point(), a.frame());
         var base = host.atWorld(level, pivot);
         var follower = moving.atWorld(level, pivot);
-        return Joints.track(base, follower, path).contacts(j.contacts()).load(j.load());
+        var rotation = j.rotationChoice();
+        if (j.b().isGround()) rotation = rotation.swappedBodies();
+        return Joints.track(base, follower, path)
+                .withRotationFrame(rotation)
+                .contacts(j.contacts())
+                .load(j.load());
     }
 
     static String showTrace(ServerPlayer p, ServerLevel level, UUID id, Bench bench) {

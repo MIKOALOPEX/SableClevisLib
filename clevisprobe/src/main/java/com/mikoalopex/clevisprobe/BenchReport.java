@@ -9,11 +9,12 @@ import com.mikoalopex.sableclevislib.api.Joint;
 import com.mikoalopex.sableclevislib.api.JointRef;
 import com.mikoalopex.sableclevislib.api.Mount;
 import com.mikoalopex.sableclevislib.api.motion.Freedoms.Control;
+import com.mikoalopex.sableclevislib.api.motion.RotationFrame;
 import com.mikoalopex.sableclevislib.core.ConstraintSet.Phase;
 
 import net.minecraft.server.level.ServerLevel;
 
-import org.joml.Vector3d;
+import org.joml.Quaterniond;
 
 import java.util.EnumSet;
 import java.util.List;
@@ -113,8 +114,9 @@ final class BenchReport {
 
     private static String jointReport(JointRef ref, Joint joint, Anchor.Pose a, Anchor.Pose b) {
         var pose = new StringBuilder();
-        if (a != null && b != null) appendRelativePose(pose, a, b);
-        if (joint.guide() != null) appendGuide(pose, ref, joint, a, b);
+        var travel = a != null && b != null && joint.guide() != null ? ref.travel() : null;
+        if (a != null && b != null) appendRelativePose(pose, joint, a, b, travel);
+        if (joint.guide() != null) appendGuide(pose, joint, travel);
         if (joint.layers() != null) appendLayers(pose, joint);
         if (joint.rope() != null) appendRope(pose, ref, joint);
         if (joint.kind() == Joint.Kind.SPRING && a != null && b != null) appendSpring(pose, ref);
@@ -159,9 +161,22 @@ final class BenchReport {
         return out.toString();
     }
 
-    private static void appendRelativePose(StringBuilder out, Anchor.Pose a, Anchor.Pose b) {
-        var delta = a.frame().transformInverse(new Vector3d(b.point()).sub(a.point()));
-        var relative = a.frame().conjugate().mul(b.frame());
+    private static void appendRelativePose(
+            StringBuilder out, Joint joint, Anchor.Pose a, Anchor.Pose b, Clevis.Travel travel) {
+        var delta = joint.movementCoordinates(a, b);
+        var relative = new Quaterniond(a.frame()).conjugate().mul(b.frame());
+        if (!joint.radial() && joint.rope() == null) {
+            var frame = new RotationFrame(joint.a(), joint.b(), joint.rotationFrame());
+            Quaterniond tangent = null, attitude = null;
+            if (joint.path() != null) {
+                double s = joint.held() ? joint.guide().held() : travel.position();
+                var t = joint.path().at(s).tangent();
+                tangent = new Quaterniond().rotationTo(1, 0, 0, t.x, t.y, t.z);
+                attitude = joint.path().orientation(s);
+            }
+            frame.update(tangent, attitude, relative, a.frame());
+            relative = frame.relative(relative);
+        }
         double angle = Math.toDegrees(2 * Math.atan2(relative.x, relative.w));
         out.append(
                 String.format(
@@ -173,8 +188,7 @@ final class BenchReport {
                         Math.IEEEremainder(angle, 360)));
     }
 
-    private static void appendGuide(
-            StringBuilder out, JointRef ref, Joint joint, Anchor.Pose a, Anchor.Pose b) {
+    private static void appendGuide(StringBuilder out, Joint joint, Clevis.Travel t) {
         var guide = joint.guide();
         if (joint.entering())
             out.append(Text.get("sableclevistest.bench.attaching_at"))
@@ -209,8 +223,7 @@ final class BenchReport {
                                     : Text.get("sableclevistest.probe_editor.beyond")
                                             + guide.releaseDistance()
                                             + Text.get("sableclevistest.general.blocks"));
-        if (a != null && b != null) {
-            var t = ref.travel();
+        if (t != null) {
             out.append(
                     String.format(
                             Locale.ROOT,

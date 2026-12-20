@@ -5,39 +5,29 @@ import com.mikoalopex.sableclevislib.api.Anchor;
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
 
-/** Reference for independent and grouped path rotations. One instance per observer. */
+/** Resolves independent and grouped angular coordinates without changing the installation pose. */
 public final class RotationFrame {
-    private final Freedoms axes;
-    private final Quaterniond basis;
+    private final AxisFrame.Resolver resolver;
+    private final boolean dynamic;
     private final Quaterniond first = new Quaterniond(),
             second = new Quaterniond(),
             relative = new Quaterniond();
 
-    public RotationFrame(Anchor a, Anchor b, Freedoms axes) {
-        this.axes = axes;
-        basis = axes.basis();
-        if (axes.reference() == Freedoms.Reference.BODY_A) basis.premul(a.frame().conjugate());
-        if (followsB()) basis.premul(b.frame().conjugate());
+    public RotationFrame(Anchor a, Anchor b, AxisFrame axes) {
+        resolver = new AxisFrame.Resolver(axes, a, b);
+        dynamic = axes.dynamic(a);
     }
 
-    public boolean followsB() {
-        return axes.reference() == Freedoms.Reference.BODY_B;
+    public boolean dynamic() {
+        return dynamic;
     }
 
-    /** Remove the prescribed attitude before measuring any additional rotation. */
-    public void update(Quaterniondc tangent, Quaterniondc linked, Quaterniondc measured) {
-        switch (axes.reference()) {
-            case BODY_A -> first.set(basis);
-            case BODY_B -> first.set(measured).mul(basis);
-            case PATH -> {
-                switch (axes.frame()) {
-                    case HOST -> first.set(basis);
-                    case TANGENT -> first.set(tangent).mul(basis);
-                    case PARENT -> first.set(linked).mul(basis);
-                }
-            }
-        }
-        second.set(linked).conjugate().mul(first);
+    /** Remove prescribed path attitude before measuring additional rotation. */
+    public void update(
+            Quaterniondc tangent, Quaterniondc linked, Quaterniondc measured, Quaterniondc worldA) {
+        resolver.resolve(worldA, measured, tangent, linked, first);
+        if (linked == null) second.set(first);
+        else second.set(linked).conjugate().mul(first);
     }
 
     public Quaterniondc first() {

@@ -29,6 +29,7 @@ import com.mikoalopex.sableclevislib.api.RopeSpec;
 import com.mikoalopex.sableclevislib.api.RopeTransfer;
 import com.mikoalopex.sableclevislib.api.RotationLayers;
 import com.mikoalopex.sableclevislib.api.Weld;
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 import com.mikoalopex.sableclevislib.core.NativeConstraints;
 
 import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
@@ -73,6 +74,15 @@ public final class Consumer {
                         RY,
                         new Joint.Range(0, Math.toRadians(20)),
                         new Joint.Drive(Math.toRadians(10), 500, 40, 1000));
+        return Clevis.in(level).weld(Clevis.Key.fresh(OWNER), base, moving, Weld.DEFAULT, motion);
+    }
+
+    /** Slide along world X while turning around the moving structure's own Y axis. */
+    public static JointRef independentFrames(ServerLevel level, Anchor base, Anchor moving) {
+        var motion =
+                JointActions.of(TX, RY)
+                        .withMovementFrame(AxisFrame.WORLD)
+                        .withRotationFrame(AxisFrame.BODY_B);
         return Clevis.in(level).weld(Clevis.Key.fresh(OWNER), base, moving, Weld.DEFAULT, motion);
     }
 

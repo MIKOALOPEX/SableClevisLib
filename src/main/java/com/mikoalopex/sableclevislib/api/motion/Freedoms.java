@@ -2,12 +2,7 @@ package com.mikoalopex.sableclevislib.api.motion;
 
 import com.mikoalopex.sableclevislib.api.Joint.Axis;
 import com.mikoalopex.sableclevislib.api.Joint.Range;
-import com.mikoalopex.sableclevislib.api.geometry.PathDefinition.Point;
 import com.mikoalopex.sableclevislib.core.Diagnostic;
-
-import org.joml.Matrix3d;
-import org.joml.Quaterniond;
-import org.joml.Vector3d;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -22,31 +17,38 @@ import java.util.function.ToDoubleFunction;
 /** Independent coordinates of the follower. TX is reserved for path travel. */
 public record Freedoms(
         List<Item> items,
-        MotionPlan.Frame frame,
-        Point x,
-        Point y,
-        Reference reference,
-        Boolean mergeIdentical) {
-    public enum Reference {
-        PATH,
-        BODY_A,
-        BODY_B
-    }
-
-    public Freedoms(List<Item> items, MotionPlan.Frame frame, Point x, Point y) {
-        this(items, frame, x, y, Reference.PATH, true);
-    }
+        AxisFrame movementFrame,
+        AxisFrame rotationFrame,
+        boolean mergeIdentical) {
+    public static final Freedoms NONE =
+            new Freedoms(List.of(), AxisFrame.TANGENT, AxisFrame.AUTO, true);
 
     public Freedoms mergeIdentical(boolean merge) {
-        return new Freedoms(items, frame, x, y, reference, merge);
+        return new Freedoms(items, movementFrame, rotationFrame, merge);
     }
 
-    public Freedoms reference(Reference ref) {
-        return new Freedoms(items, frame, x, y, ref, mergeIdentical);
+    public Freedoms withMovementFrame(AxisFrame frame) {
+        return new Freedoms(items, frame, rotationFrame, mergeIdentical);
     }
 
-    public static final Freedoms NONE =
-            new Freedoms(List.of(), MotionPlan.Frame.HOST, new Point(1, 0, 0), new Point(0, 1, 0));
+    public Freedoms withRotationFrame(AxisFrame frame) {
+        return new Freedoms(items, movementFrame, frame, mergeIdentical);
+    }
+
+    public boolean preferZ() {
+        boolean z = false;
+        for (var item : items)
+            if (item.enabled()) {
+                if (item.axis() == Axis.TY) return false;
+                if (item.axis() == Axis.TZ) z = true;
+            }
+        return z;
+    }
+
+    public boolean lateral() {
+        for (var item : items) if (item.enabled() && !item.angular()) return true;
+        return false;
+    }
 
     public enum Control {
         FREE,
@@ -161,10 +163,11 @@ public record Freedoms(
     }
 
     public Freedoms {
-        if (reference == null) reference = Reference.PATH;
-        if (mergeIdentical == null) mergeIdentical = true;
+        Objects.requireNonNull(movementFrame);
+        if (movementFrame.space() == AxisFrame.Space.AUTO)
+            throw Diagnostic.invalid("auto_rotation", "Automatic axes apply to rotation only");
+        Objects.requireNonNull(rotationFrame);
         items = List.copyOf(items);
-        Objects.requireNonNull(frame);
         if (items.size() > 64) throw Diagnostic.invalid("layer_count", "Too many layers");
         var ids = new HashSet<UUID>();
         var axes = EnumSet.noneOf(Axis.class);
@@ -206,23 +209,10 @@ public record Freedoms(
                 src = dependencies.get(src);
             }
         }
-        if (x.vector().lengthSquared() < 1e-14
-                || y.vector().lengthSquared() < 1e-14
-                || x.vector().normalize().cross(y.vector().normalize()).lengthSquared() < 1e-12)
-            throw Diagnostic.invalid(
-                    "reference_axes", "Reference axes must be nonzero and not collinear");
     }
 
-    /** Angular X is exact, Y is the in-plane reference. The resulting frame is orthonormal. */
-    public Quaterniond basis() {
-        var first = x.vector().normalize();
-        var third = first.cross(y.vector(), new Vector3d()).normalize();
-        var second = third.cross(first, new Vector3d());
-        return new Quaterniond().setFromNormalized(new Matrix3d(first, second, third)).normalize();
-    }
-
-    public Freedoms orient(MotionPlan.Frame space, Point first, Point second) {
-        return new Freedoms(items, space, first, second, Reference.PATH, mergeIdentical);
+    public Freedoms withItems(List<Item> replacement) {
+        return new Freedoms(replacement, movementFrame, rotationFrame, mergeIdentical);
     }
 
     public Freedoms add(Item item) {
@@ -244,29 +234,25 @@ public record Freedoms(
                             item.input,
                             item.gain));
         else list.add(item);
-        return with(list);
+        return withItems(list);
     }
 
     public Freedoms replace(int i, Item item) {
         var list = new ArrayList<>(items);
         list.set(i, item);
-        return with(list);
+        return withItems(list);
     }
 
     public Freedoms remove(int i) {
         var list = new ArrayList<>(items);
         list.remove(i);
-        return with(list);
+        return withItems(list);
     }
 
     public Freedoms move(int i, int to) {
         var list = new ArrayList<>(items);
         list.add(to, list.remove(i));
-        return with(list);
-    }
-
-    private Freedoms with(List<Item> list) {
-        return new Freedoms(list, frame, x, y, reference, mergeIdentical);
+        return withItems(list);
     }
 
     /** One native channel per enabled axis. Join touching intervals, never span a forbidden gap. */

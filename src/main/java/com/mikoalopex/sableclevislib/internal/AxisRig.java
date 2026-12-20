@@ -33,7 +33,7 @@ final class AxisRig {
     private final Quaterniond first = new Quaterniond(), second = new Quaterniond();
     private final List<Item> channels, dynamic;
     private final Quaterniond heldTangent, heldAttitude;
-    private final boolean followsB;
+    private final boolean dynamicFrame;
     private final double[] references;
     private final boolean linearSpeed, angularSpeed;
     private final Joint joint;
@@ -58,6 +58,7 @@ final class AxisRig {
             GenericConstraintHandle travel,
             GenericConstraintHandle angular,
             Quaterniond measured,
+            Quaterniond worldA,
             DoubleSupplier initialTravel) {
         this.joint = j;
         aPosition = j.a().point();
@@ -65,8 +66,8 @@ final class AxisRig {
         this.travel = travel;
         this.angular = angular;
         axes = j.freedoms();
-        frame = new RotationFrame(j.a(), j.b(), axes);
-        followsB = frame.followsB() && axes.rotates();
+        frame = new RotationFrame(j.a(), j.b(), j.rotationFrame());
+        dynamicFrame = frame.dynamic() && axes.rotates();
         heldTangent =
                 j.held() ? GuideController.basis(j.path().at(j.guide().held()).tangent()) : null;
         heldAttitude = j.held() ? j.path().orientation(j.guide().held()) : null;
@@ -79,7 +80,8 @@ final class AxisRig {
                             frame.update(
                                     GuideController.basis(j.path().at(distance).tangent()),
                                     linked,
-                                    measured);
+                                    measured,
+                                    worldA);
                             return coordinate(axis, 0, null, frame.relative(measured));
                         });
         dynamic =
@@ -105,21 +107,25 @@ final class AxisRig {
             if (limit != null) h.setLimit(Binding.axis(item.axis()), limit.min(), limit.max());
             if (item.control() == Freedoms.Control.POSITION) motor(item, item.target());
         }
-        if (j.held()) update(null, null, measured);
     }
 
-    boolean followsB() {
-        return followsB && (angular != null || angularSpeed);
+    boolean dynamicFrame() {
+        return dynamicFrame && (angular != null || angularSpeed);
     }
 
-    void update(Quaterniond tangent, Quaterniond linked, Quaterniond measured) {
+    void update(
+            Quaterniond tangent,
+            Quaterniond linked,
+            Quaterniond measured,
+            Quaterniond worldA,
+            Quaterniond linear) {
         if (heldTangent != null) {
             tangent = heldTangent;
             linked = heldAttitude;
         }
-        if (linearSpeed) travelFrame.set(tangent);
+        if (linearSpeed) travelFrame.set(linear == null ? tangent : linear);
         if (angular == null && !angularSpeed) return;
-        frame.update(tangent, linked, measured);
+        frame.update(tangent, linked, measured, worldA);
         var h = frame.first();
         var target = frame.second();
         if (angular == null) {

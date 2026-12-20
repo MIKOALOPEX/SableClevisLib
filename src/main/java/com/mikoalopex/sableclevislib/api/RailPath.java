@@ -54,6 +54,11 @@ public record RailPath(
         this(points, closed, plan, attitudes, null);
     }
 
+    /** A change to follower axes alone leaves every path distance on the same branch. */
+    public boolean sameCenterline(RailPath other) {
+        return other != null && closed == other.closed && points.equals(other.points);
+    }
+
     /** Attach live coordinates even to custom sampled or baked geometry. */
     public RailPath withFreedoms(Freedoms freedoms) {
         return new RailPath(

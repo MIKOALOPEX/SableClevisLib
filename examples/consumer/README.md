@@ -16,6 +16,7 @@ To keep the JAR elsewhere, pass `-PclevisJar=path/to/library.jar`. Relative path
 | `attach` | Joins two bodies at a shared pivot and allows rotation and limited travel along X |
 | `raw` | Configures a native Sable joint using pre-aligned local frames |
 | `limitedWeld` | Aligns the selected faces and drives a rotation inside a limited range |
+| `independentFrames` | Slides along world X while turning around the moving structure’s Y axis |
 | `layeredRotation`, `rotatingCarriage` | Changes the allowed rotation on one axis as another axis turns |
 | `cone` | Combines a shared pivot with a distance limit to bound swing while allowing twist |
 | `alignFaces`, `attract` | Pulls two anchors together temporarily |

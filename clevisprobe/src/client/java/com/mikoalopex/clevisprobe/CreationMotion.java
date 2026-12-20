@@ -6,6 +6,7 @@ import static com.mikoalopex.sableclevislib.api.Joint.Axis.RZ;
 
 import com.mikoalopex.sableclevislib.api.Joint.Axis;
 import com.mikoalopex.sableclevislib.api.RotationLayers;
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 
 import net.minecraft.client.gui.GuiGraphics;
 
@@ -27,8 +28,11 @@ final class CreationMotion {
     };
     private final EnumSet<Axis> open = EnumSet.noneOf(Axis.class);
     private final EnumMap<Axis, Turn> turns = new EnumMap<>(Axis.class);
+    private final FrameControl moveFrame = new FrameControl();
+    private final FrameControl turnFrame = new FrameControl();
     private Axis selected = RX;
     private RotationLayers layers;
+    private ProbePanel panel;
 
     private void setAngles(AngleChange change) {
         var next = change.group();
@@ -80,32 +84,55 @@ final class CreationMotion {
 
     CreationMotion() {
         for (var axis : ROTATIONS) turns.put(axis, new Turn());
+        moveFrame.begin(AxisFrame.ANCHOR, false, false, this::setMoveFrame);
+        turnFrame.begin(AxisFrame.AUTO, false, true, this::setTurnFrame);
+    }
+
+    private void setMoveFrame(AxisFrame value) {
+        moveFrame.begin(value, false, false, this::setMoveFrame);
+        if (panel != null) panel.refreshEditor();
+    }
+
+    private void setTurnFrame(AxisFrame value) {
+        turnFrame.begin(value, false, true, this::setTurnFrame);
+        if (panel != null) panel.refreshEditor();
     }
 
     String command() {
-        if (open.isEmpty()) return "none";
-        var result = new StringJoiner(",");
-        for (var axis : open) {
-            var turn = turns.get(axis);
-            result.add(axis.name().toLowerCase(Locale.ROOT) + (turn == null ? "" : turn.suffix()));
+        String axes;
+        if (open.isEmpty()) axes = "none";
+        else {
+            var result = new StringJoiner(",");
+            for (var axis : open) {
+                var turn = turns.get(axis);
+                result.add(
+                        axis.name().toLowerCase(Locale.ROOT) + (turn == null ? "" : turn.suffix()));
+            }
+            axes = result.toString();
         }
-        return result + (layers == null ? "" : "@" + LayerMessage.encode(layers));
+        return axes
+                + FrameChange.suffix(moveFrame.read(), turnFrame.read())
+                + (layers == null ? "" : "@" + LayerMessage.encode(layers));
     }
 
     private boolean moving;
     private boolean rotating = true;
 
     private int rotationY() {
-        return moving ? 145 : 122;
+        return moving ? 146 + moveFrame.height() : 122;
     }
 
     private int fieldsY() {
         return rotationY() + 66;
     }
 
-    private int bottom() {
+    private int turnFrameY() {
         var turn = turns.get(selected);
-        return rotating ? fieldsY() + (turn.drive ? 33 : 0) : rotationY() + 22;
+        return fieldsY() + (turn.drive ? 33 : 0);
+    }
+
+    private int bottom() {
+        return rotating ? turnFrameY() + turnFrame.height() + 2 : rotationY() + 22;
     }
 
     int extraHeight() {
@@ -121,6 +148,7 @@ final class CreationMotion {
     }
 
     void build(ProbePanel panel) {
+        this.panel = panel;
         panel.branch(
                 8,
                 100,
@@ -185,6 +213,7 @@ final class CreationMotion {
                         panel.refreshEditor();
                     });
         }
+        if (moving) moveFrame.build(panel, 144);
         if (!rotating) return;
         var t = turns.get(selected);
         panel.button(
@@ -235,10 +264,13 @@ final class CreationMotion {
                     panel.refreshEditor();
                 });
         if (t.drive) fields(panel, null, 2, 4, fieldsY());
+        turnFrame.build(panel, turnFrameY());
     }
 
     void draw(ProbePanel panel, GuiGraphics g) {
+        if (moving) moveFrame.draw(panel, g, 144);
         if (!rotating) return;
+        turnFrame.draw(panel, g, turnFrameY());
         var t = turns.get(selected);
         if (t.drive) fields(panel, g, 2, 4, fieldsY());
     }

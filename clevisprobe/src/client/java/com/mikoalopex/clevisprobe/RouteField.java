@@ -213,7 +213,8 @@ final class RouteField {
                                             field == 2 ? p : l.pivot(),
                                             offset,
                                             gain,
-                                            l.enabled())));
+                                            l.enabled(),
+                                            l.captured())));
         } else {
             editor.edit(
                     editor.draft()

@@ -56,7 +56,7 @@ final class MotorGains {
             ServerSubLevel follower,
             Quaterniond tangent,
             AxisRig rig) {
-        return sample(j, host, follower, tangent, rig, null);
+        return sample(j, host, follower, tangent, rig, null, null);
     }
 
     boolean sample(
@@ -65,7 +65,8 @@ final class MotorGains {
             ServerSubLevel follower,
             Quaterniond tangent,
             AxisRig rig,
-            RotationRig rotations) {
+            RotationRig rotations,
+            JointBasis basis) {
         if (this == RAW) return false;
         var body = follower == null ? host : follower;
         var mass = body.getMassTracker();
@@ -86,7 +87,8 @@ final class MotorGains {
             } else if (angular) {
                 var axis = new Vector3d().setComponent(i - 3, 1);
                 // Transform the actual joint axis from A into the load's local coordinate space.
-                if (rig != null && j.freedoms().rotates()) rig.angularDirection(axis);
+                if (basis != null) basis.angular().transform(axis);
+                else if (rig != null && j.freedoms().rotates()) rig.angularDirection(axis);
                 else if (tangent != null) tangent.transform(axis);
                 else if (j.held() && j.path() != null)
                     GuideController.basis(j.path().at(j.guide().held()).tangent()).transform(axis);

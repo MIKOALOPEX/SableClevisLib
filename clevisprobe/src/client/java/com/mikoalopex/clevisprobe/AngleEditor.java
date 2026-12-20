@@ -547,7 +547,7 @@ final class AngleEditor implements ProbePanel.Sheet {
         RailPath.Sample sample = null;
         if (path != null) {
             var relative = a.frame().transformInverse(new Vector3d(b.point()).sub(a.point()));
-            sample = ProbeLines.locate(live, path, relative);
+            sample = ProbeLines.locate(live, path, relative, a, b);
         }
         pose.read(live, a.frame(), b.frame(), path, sample);
         double angle = pose.angle(currentAxis());

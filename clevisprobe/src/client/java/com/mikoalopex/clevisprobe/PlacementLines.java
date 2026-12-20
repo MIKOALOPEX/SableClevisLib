@@ -10,14 +10,16 @@ import static com.mikoalopex.sableclevislib.api.Joint.Axis.TZ;
 import com.mikoalopex.clevisprobe.ProbeClient.Pose;
 import com.mikoalopex.sableclevislib.api.Anchor;
 import com.mikoalopex.sableclevislib.api.RailPath;
+import com.mikoalopex.sableclevislib.api.Weld;
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 
-import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.HitResult;
 
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 
 /** Draws area selections and placement previews, including their cached spatial preview shape. */
@@ -96,7 +98,7 @@ final class PlacementLines {
             if (!lines.occluded)
                 lines.dot(hover, cursor.point(), radius * .23, ProbeLineBatch.PENDING);
             if (lines.axis && view.first() == null && !picking && !view.sharing())
-                placementAxes(lines, view, cursor, radius);
+                placementAxes(lines, view, cursor, hover, null, false, radius);
         }
         if (picking && view.current() != null && cursor != null) {
             var editor = ProbeClient.editing().route();
@@ -119,10 +121,8 @@ final class PlacementLines {
                         view.mode() == Bench.Mode.ASSEMBLE
                                 && cursor != null
                                 && !view.first().isGround()
-                                && Sable.HELPER.getContaining(
-                                                Minecraft.getInstance().level, hover.hit().block())
-                                        == null;
-                placementAxes(lines, view, groundBase ? cursor : a, .042);
+                                && hover.bodyAxes() == null;
+                placementAxes(lines, view, groundBase ? cursor : a, hover, a, groundBase, .042);
             }
             if (cursor != null && !view.mode().sharedPivot())
                 lines.stroke(a.point(), cursor.point(), ProbeLineBatch.PENDING);
@@ -148,20 +148,87 @@ final class PlacementLines {
     }
 
     private static void placementAxes(
-            ProbeLineBatch lines, ProbeLink.View view, Pose p, double radius) {
-        if (!view.mode().custom()) return;
+            ProbeLineBatch lines,
+            ProbeLink.View view,
+            Pose pivot,
+            ProbeClient.Hover hover,
+            Pose first,
+            boolean groundBase,
+            double radius) {
+        if (!view.mode().custom() || view.axes().isEmpty()) return;
         var axes = view.axes();
-        if (axes.contains(TX) || axes.contains(RX)) pickAxis(lines, p, radius, AxisColors.X);
-        if (axes.contains(TY) || axes.contains(RY))
+        boolean linear = axes.contains(TX) || axes.contains(TY) || axes.contains(TZ);
+        boolean angular = axes.contains(RX) || axes.contains(RY) || axes.contains(RZ);
+        Quaterniond picked =
+                first == null || view.first().isGround()
+                        ? null
+                        : new Quaterniond(first.frame()).mul(view.first().frame().conjugate());
+        Quaterniondc hovered = hover == null ? null : hover.bodyAxes();
+        var a = groundBase ? null : first == null ? hovered : picked;
+        Quaterniondc b = groundBase ? picked : first == null ? null : hovered;
+        if (b != null && hover != null && view.faceTwist() != null) {
+            var basePick = groundBase ? hover.hit().frame() : view.first().frame();
+            var endPick = groundBase ? view.first().frame() : hover.hit().frame();
+            b =
+                    Weld.faceFrame(basePick, endPick, view.faceTwist())
+                            .conjugate()
+                            .premul(pivot.frame());
+        }
+        var movement = view.movement() == null ? AxisFrame.ANCHOR : view.movement();
+        var rotation = view.rotation() == null ? AxisFrame.AUTO : view.rotation();
+        if (linear)
+            drawAxes(
+                    lines,
+                    pivot,
+                    placementFrame(movement, pivot, a, b, first != null && hover != null),
+                    radius,
+                    axes.contains(TX),
+                    axes.contains(TY),
+                    axes.contains(TZ));
+        if (angular)
+            drawAxes(
+                    lines,
+                    pivot,
+                    placementFrame(rotation, pivot, a, b, first != null && hover != null),
+                    radius,
+                    axes.contains(RX),
+                    axes.contains(RY),
+                    axes.contains(RZ));
+    }
+
+    private static Quaterniond placementFrame(
+            AxisFrame frame, Pose pivot, Quaterniondc a, Quaterniondc b, boolean both) {
+        var basis = frame.basis();
+        return switch (frame.space()) {
+            case ANCHOR -> basis.premul(pivot.frame());
+            case WORLD -> basis;
+            case AUTO -> a != null ? basis.premul(a) : b == null ? null : basis.premul(b);
+            case BODY_A -> a == null ? basis : basis.premul(a);
+            case BODY_B -> b == null ? (both ? basis : null) : basis.premul(b);
+            default -> null;
+        };
+    }
+
+    private static void drawAxes(
+            ProbeLineBatch lines,
+            Pose pivot,
+            Quaterniond frame,
+            double radius,
+            boolean x,
+            boolean y,
+            boolean z) {
+        if (frame == null) return;
+        if (x) pickAxis(lines, new Pose(pivot.point(), frame, null), radius, AxisColors.X);
+        if (y)
             pickAxis(
                     lines,
-                    new Pose(p.point(), new Quaterniond(p.frame()).rotateZ(Math.PI / 2), null),
+                    new Pose(pivot.point(), new Quaterniond(frame).rotateZ(Math.PI / 2), null),
                     radius,
                     AxisColors.Y);
-        if (axes.contains(TZ) || axes.contains(RZ))
+        if (z)
             pickAxis(
                     lines,
-                    new Pose(p.point(), new Quaterniond(p.frame()).rotateY(-Math.PI / 2), null),
+                    new Pose(pivot.point(), new Quaterniond(frame).rotateY(-Math.PI / 2), null),
                     radius,
                     AxisColors.Z);
     }

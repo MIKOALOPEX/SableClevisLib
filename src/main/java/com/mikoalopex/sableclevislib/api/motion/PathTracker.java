@@ -15,6 +15,7 @@ import org.joml.Vector3d;
  */
 public final class PathTracker {
     private final RailPath path;
+    private final LateralFrame lateral;
     private final boolean freeY, freeZ;
     private final Range lateralLimit;
     private static final double JOIN_EPSILON = 1e-3;
@@ -40,7 +41,12 @@ public final class PathTracker {
     }
 
     public PathTracker(RailPath path) {
+        this(path, null);
+    }
+
+    public PathTracker(RailPath path, LateralFrame lateral) {
         this.path = path;
+        this.lateral = lateral;
         boolean y = false, z = false;
         Range limit = null;
         for (var item : path.settings().freedoms().items()) {
@@ -124,7 +130,9 @@ public final class PathTracker {
 
     private Quaterniond basis() {
         var t = cursor.tangent();
-        return frame.rotationTo(1, 0, 0, t.x(), t.y(), t.z());
+        frame.rotationTo(1, 0, 0, t.x(), t.y(), t.z());
+        if (lateral != null) lateral.orient(cursor, frame, frame);
+        return frame;
     }
 
     // Position at s of a point keeping the previous side offset.

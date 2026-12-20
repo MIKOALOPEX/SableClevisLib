@@ -1,24 +1,29 @@
 package com.mikoalopex.clevisprobe;
 
+import com.mikoalopex.sableclevislib.api.Anchor;
 import com.mikoalopex.sableclevislib.api.Joint;
 import com.mikoalopex.sableclevislib.api.Joint.Axis;
 import com.mikoalopex.sableclevislib.api.RailPath;
 import com.mikoalopex.sableclevislib.api.RotationLayers;
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 import com.mikoalopex.sableclevislib.api.motion.RotationFrame;
 
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
 
-/** The dial readout and the world rings use the same carried axes. */
+/** The dial readout and world rings share one rotation reference. */
 final class AnglePose {
     final Axis parent, child, third;
     private final RotationLayers.Reader reader;
     private final RotationLayers.ThreeAngles three;
     private final Quaterniond first = new Quaterniond(),
             measured = new Quaterniond(),
-            tangent = new Quaterniond();
+            tangent = new Quaterniond(),
+            linked = new Quaterniond();
+    private static final Quaterniond IDENTITY = new Quaterniond();
     private RotationFrame frame;
-    private RailPath cached;
+    private AxisFrame axes;
+    private Anchor anchorA, anchorB;
     private double p, c, t;
 
     AnglePose(Axis parent, Axis child, Axis third) {
@@ -32,19 +37,25 @@ final class AnglePose {
     void read(Joint j, Quaterniondc a, Quaterniondc b, RailPath path, RailPath.Sample sample) {
         first.set(a);
         var q = measured.set(a).conjugate().mul(b).normalize();
-        if (path != null) {
-            if (cached != path) {
-                frame = new RotationFrame(j.a(), j.b(), path.settings().freedoms());
-                cached = path;
-            }
-            var v = sample.tangent();
-            frame.update(
-                    tangent.rotationTo(1, 0, 0, v.x, v.y, v.z),
-                    path.orientation(sample.distance()),
-                    q);
-            first.mul(frame.first());
-            q = frame.relative(q);
+        var next = j.rotationFrame();
+        if (frame == null
+                || !next.equals(axes)
+                || !j.a().equals(anchorA)
+                || !j.b().equals(anchorB)) {
+            frame = new RotationFrame(j.a(), j.b(), next);
+            axes = next;
+            anchorA = j.a();
+            anchorB = j.b();
         }
+        Quaterniondc localTangent = IDENTITY, localLinked = IDENTITY;
+        if (path != null && sample != null) {
+            var v = sample.tangent();
+            localTangent = tangent.rotationTo(1, 0, 0, v.x, v.y, v.z);
+            localLinked = linked.set(path.orientation(sample.distance()));
+        }
+        frame.update(localTangent, localLinked, q, first);
+        first.mul(frame.first());
+        q = frame.relative(q);
         if (three != null) {
             three.read(q);
             p = three.first();

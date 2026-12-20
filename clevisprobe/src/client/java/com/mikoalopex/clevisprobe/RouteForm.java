@@ -6,7 +6,6 @@ import static com.mikoalopex.clevisprobe.DecimalField.parse;
 import com.mikoalopex.sableclevislib.api.geometry.Curves.Shape;
 import com.mikoalopex.sableclevislib.api.geometry.PathDefinition.Kind;
 import com.mikoalopex.sableclevislib.api.motion.MotionPlan.Frame;
-import com.mikoalopex.sableclevislib.api.motion.MotionPlan.Layer;
 import com.mikoalopex.sableclevislib.api.motion.MotionPlan.Operation;
 
 import net.minecraft.client.gui.GuiGraphics;
@@ -43,7 +42,14 @@ final class RouteForm {
                         Text.get("sableclevistest.route_editor.pick_in_world"),
                         !input.dimensions(),
                         editor::pickPoint);
-            else panel.button(216, 79, 80, frameLabel(), true, this::chooseFrameMenu);
+            else
+                panel.button(
+                        216,
+                        79,
+                        80,
+                        frameLabel(editor.layer().frame()) + " ▼",
+                        true,
+                        this::chooseFrameMenu);
         }
         if (root) {
             input.ensureTransition();
@@ -238,46 +244,30 @@ final class RouteForm {
         };
     }
 
-    private String frameLabel() {
-        return switch (editor.layer().frame()) {
-                    case PARENT -> Text.get("sableclevistest.route_editor.parent");
-                    case HOST -> Text.get("sableclevistest.route_editor.host");
-                    case TANGENT -> Text.get("sableclevistest.freedom_editor.along_tangent");
-                }
-                + " ▼";
+    private static String frameLabel(Frame frame) {
+        return Text.get(
+                switch (frame) {
+                    case PARENT -> "sableclevistest.route_editor.parent";
+                    case HOST -> "sableclevistest.frames.anchor";
+                    case TANGENT -> "sableclevistest.frames.tangent";
+                    case BODY_A -> "sableclevistest.route_editor.capture_a";
+                    case BODY_B -> "sableclevistest.route_editor.capture_b";
+                    case WORLD -> "sableclevistest.route_editor.capture_world";
+                });
     }
 
     private void chooseFrameMenu() {
+        var frames = Frame.values();
         editor.panel()
                 .dropdown(
                         Text.get("sableclevistest.route_editor.reference_frame"),
-                        new String[] {
-                            Text.get("sableclevistest.route_editor.parent"),
-                            Text.get("sableclevistest.route_editor.host"),
-                            Text.get("sableclevistest.freedom_editor.along_tangent")
-                        },
-                        this::chooseFrame);
+                        Arrays.stream(frames).map(RouteForm::frameLabel).toArray(String[]::new),
+                        i -> change(() -> replaceFrame(frames[i])));
     }
 
-    private void chooseFrame(int i) {
-        change(() -> replaceFrame(i));
-    }
-
-    private void replaceFrame(int i) {
-        var l = editor.layer();
-        editor.edit(
-                editor.draft()
-                        .replace(
-                                editor.index(),
-                                new Layer(
-                                        l.id(),
-                                        l.operation(),
-                                        Frame.values()[i],
-                                        l.axis(),
-                                        l.pivot(),
-                                        l.offset(),
-                                        l.gain(),
-                                        l.enabled())));
+    private void replaceFrame(Frame frame) {
+        var layer = editor.inFrame(editor.layer(), frame);
+        editor.edit(editor.draft().replace(editor.index(), layer));
     }
 
     private void splitSegment() {

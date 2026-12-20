@@ -5,6 +5,8 @@ import com.mikoalopex.sableclevislib.api.Anchor;
 import com.mikoalopex.sableclevislib.api.FacePick;
 import com.mikoalopex.sableclevislib.api.Joint;
 import com.mikoalopex.sableclevislib.api.JointRef;
+import com.mikoalopex.sableclevislib.api.Weld;
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 import com.mikoalopex.sableclevislib.core.ConstraintSet.Phase;
 
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -70,7 +72,10 @@ final class ProbeLink {
             AreaSession.View area,
             long revision,
             FacePick snap,
-            Set<Joint.Axis> axes) {
+            Set<Joint.Axis> axes,
+            AxisFrame movement,
+            AxisFrame rotation,
+            Double faceTwist) {
         Entry current() {
             return !entries.isEmpty() && entries.getFirst().slot == slot
                     ? entries.getFirst()
@@ -452,7 +457,24 @@ final class ProbeLink {
                 s.area.view(),
                 s.ticket == null ? 0 : s.ticket.revision(),
                 s.effectiveSnap(),
-                s.mode.custom() ? s.options.axes() : Set.of());
+                s.mode.custom() ? s.options.axes() : Set.of(),
+                s.mode.custom()
+                                && s.slot == 0
+                                && !s.options.actions().movementFrame().equals(AxisFrame.ANCHOR)
+                        ? s.options.actions().movementFrame()
+                        : null,
+                s.mode.custom()
+                                && s.slot == 0
+                                && !s.options.actions().rotationFrame().equals(AxisFrame.AUTO)
+                        ? s.options.actions().rotationFrame()
+                        : null,
+                s.mode.welding()
+                                && s.slot == 0
+                                && s.first != null
+                                && !s.options.axes().isEmpty()
+                                && s.options.weld().orientation() == Weld.Orientation.MATCH_FACES
+                        ? s.options.weld().twistRadians()
+                        : null);
     }
 
     private static void send(ServerPlayer p, int page, Notice notice, String message) {
@@ -481,7 +503,10 @@ final class ProbeLink {
                                 view.area,
                                 view.revision,
                                 view.snap,
-                                view.axes);
+                                view.axes,
+                                view.movement,
+                                view.rotation,
+                                view.faceTwist);
                 data = JSON.toJson(primary).getBytes(StandardCharsets.UTF_8);
                 if (data.length > LIMIT) return;
                 if (message.isEmpty())

@@ -4,6 +4,7 @@ import com.mikoalopex.sableclevislib.api.AngleArc;
 import com.mikoalopex.sableclevislib.api.Joint;
 import com.mikoalopex.sableclevislib.api.Joint.Axis;
 import com.mikoalopex.sableclevislib.api.RotationLayers;
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 import com.mikoalopex.sableclevislib.api.motion.RotationFrame;
 import com.mikoalopex.sableclevislib.core.Diagnostic;
 import com.mikoalopex.sableclevislib.core.NativePair;
@@ -17,7 +18,10 @@ import org.joml.Vector3d;
 
 import java.util.EnumSet;
 
-/** A parent axis in A and a child axis carried by its rotation. No intermediate body. */
+/**
+ * A parent axis in the selected frame and a child axis carried by its rotation. No intermediate
+ * body.
+ */
 final class RotationRig {
     private final RotationLayers layers;
     private final GenericConstraintHandle main, child;
@@ -32,6 +36,7 @@ final class RotationRig {
     private final Quaterniond first, second, scratch = new Quaterniond();
     private final Channel outer, inner;
     private final RotationFrame frame;
+    private final boolean separateTravel;
     private final Quaterniond heldTangent, heldAttitude;
     private boolean followChild;
     private double lastParent = Double.NaN, lastChild = Double.NaN;
@@ -52,7 +57,7 @@ final class RotationRig {
     boolean dynamic(Joint j) {
         var drive = j.drives().get(layers.parent());
         return child != null
-                || frame != null && frame.followsB()
+                || frame != null && frame.dynamic()
                 || drive != null && drive.angularRate() != 0;
     }
 
@@ -72,17 +77,18 @@ final class RotationRig {
                         ? null
                         : new RotationLayers.ThreeAngles(layers.parent(), layers.child(), third);
         frame =
-                joint.path() == null
+                joint.path() == null && joint.rotationFrame().equals(AxisFrame.ANCHOR)
                         ? null
-                        : new RotationFrame(joint.a(), joint.b(), joint.freedoms());
+                        : new RotationFrame(joint.a(), joint.b(), joint.rotationFrame());
         heldTangent =
-                frame != null && joint.held()
+                joint.path() != null && joint.held()
                         ? GuideController.basis(joint.path().at(joint.guide().held()).tangent())
                         : null;
         heldAttitude = heldTangent == null ? null : joint.path().orientation(joint.guide().held());
         boolean share = shared(joint);
         // The travel handle is rewritten by the guide. It must never receive an angular frame.
-        main = frame == null ? travel : angular(pair, joint, v == null || share);
+        separateTravel = joint.path() != null;
+        main = !separateTravel ? travel : angular(pair, joint, v == null || share);
         outer = new Channel(main, layers.parent());
         if (v == null) {
             child = null;
@@ -124,21 +130,27 @@ final class RotationRig {
     }
 
     void contacts(boolean enabled) {
-        if (frame != null) main.setContactsEnabled(enabled);
+        if (separateTravel) main.setContactsEnabled(enabled);
         if (child != null && child != main) child.setContactsEnabled(enabled);
         if (tip != null) tip.handle.setContactsEnabled(enabled);
     }
 
     void step(
-            Joint joint, Quaterniond relative, GuideController guide, MotorGains gains, double dt) {
+            Joint joint,
+            Quaterniond relative,
+            Quaterniond worldA,
+            GuideController guide,
+            MotorGains gains,
+            double dt) {
         boolean initial = outer.range == null;
         boolean movedA = false, movedB = false;
         if (frame != null) {
-            if (initial || frame.followsB() || guide != null && guide.changed()) {
+            if (initial || frame.dynamic() || guide != null && guide.changed()) {
                 frame.update(
                         guide == null ? heldTangent : guide.tangent(),
                         guide == null ? heldAttitude : guide.attitude(),
-                        relative);
+                        relative,
+                        worldA);
                 var start = joint.a();
                 var end = joint.b();
                 scratch.set(start.qx(), start.qy(), start.qz(), start.qw()).mul(frame.first());

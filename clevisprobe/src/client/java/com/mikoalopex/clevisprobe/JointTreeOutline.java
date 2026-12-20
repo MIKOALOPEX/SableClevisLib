@@ -223,6 +223,7 @@ final class JointTreeOutline {
         var j = editor.joint();
         if (j.path() != null && !editor.routeEditor().editable() || !folder(MOVE)) return;
         if (editor.routeEditor().editable()) {
+            leaf(editor.moveFrameLeaf());
             for (int i = 0; i < editor.routeEditor().size(AXES); i++)
                 if (!editor.routeEditor().angular(i)) routeItem(MOVE, AXES, i);
             action(
@@ -233,6 +234,7 @@ final class JointTreeOutline {
         }
         boolean sliding = ParameterEdit.canTravel(j);
         if (!j.held()) {
+            leaf(editor.moveFrameLeaf());
             for (Axis a : TRANSLATIONS) {
                 if (j.canDrive(a))
                     axis(
@@ -290,8 +292,8 @@ final class JointTreeOutline {
                 && j.layers() == null) return;
         if (!folder(TURN)) return;
         boolean twist = j.path() != null && j.layers() == null && j.canDrive(Axis.RX);
-        if (editor.routeEditor().editable() && !twist) leaf(editor.routeLeaf(TURN, AXES, -1));
-        if (!twist && (j.path() == null || editor.routeEditor().editable()))
+        if (!twist && (j.path() == null || editor.routeEditor().editable())) {
+            leaf(editor.turnFrameLeaf());
             action(
                     TURN,
                     Text.get("sableclevistest.joint_tree.angles_segments")
@@ -299,6 +301,7 @@ final class JointTreeOutline {
                                     ? ""
                                     : Text.get("sableclevistest.joint_tree.grouped")),
                     editor::editAngles);
+        }
         if (editor.routeEditor().editable() && !twist && j.layers() == null)
             for (int i = 0; i < editor.routeEditor().size(AXES); i++)
                 if (editor.routeEditor().angular(i)) routeItem(TURN, AXES, i);

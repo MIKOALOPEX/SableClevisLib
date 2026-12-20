@@ -11,8 +11,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
-import org.joml.Vector3d;
-
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
@@ -231,7 +229,7 @@ final class Sampling {
         var a = joint.a().world(player.serverLevel()).orElse(null);
         var b = joint.b().world(player.serverLevel()).orElse(null);
         if (a == null || b == null) return;
-        var displacement = a.frame().transformInverse(new Vector3d(b.point()).sub(a.point()));
+        var displacement = joint.movementCoordinates(a, b);
         minX = Math.min(minX, displacement.x);
         maxX = Math.max(maxX, displacement.x);
         poses++;

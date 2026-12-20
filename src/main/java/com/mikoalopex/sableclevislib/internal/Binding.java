@@ -78,15 +78,20 @@ public abstract class Binding implements LiveBinding {
         return gains.get(axis);
     }
 
+    PhysicsConstraintHandle motorHandle(Joint.Axis key) {
+        return handle;
+    }
+
     final void motor(Joint.Axis key, Joint.Drive drive) {
         double gain = gains.get(key);
-        handle.setMotor(
-                axis(key),
-                drive.target(),
-                MotorGains.scale(drive.stiffness(), gain),
-                MotorGains.scale(drive.damping(), gain),
-                drive.cap() > 0,
-                drive.cap());
+        motorHandle(key)
+                .setMotor(
+                        axis(key),
+                        drive.target(),
+                        MotorGains.scale(drive.stiffness(), gain),
+                        MotorGains.scale(drive.damping(), gain),
+                        drive.cap() > 0,
+                        drive.cap());
         staticWrites++;
     }
 
@@ -136,7 +141,8 @@ public abstract class Binding implements LiveBinding {
                 var axes = EnumSet.noneOf(ConstraintJointAxis.class);
                 for (var lock : joint.locked()) axes.add(axis(lock));
                 var freedoms = source.freedoms();
-                if (freedoms.rotates()
+                if (JointBasis.separate(source)
+                        || freedoms.rotates()
                         || source.layers() != null
                                 && (source.path() != null
                                         || source.layers().child() != null
@@ -153,13 +159,22 @@ public abstract class Binding implements LiveBinding {
     }
 
     static void applyLimits(GenericConstraintHandle handle, Joint next, Joint previous) {
+        applyLimits(handle, null, next, previous);
+    }
+
+    static void applyLimits(
+            GenericConstraintHandle handle,
+            GenericConstraintHandle angular,
+            Joint next,
+            Joint previous) {
         next.limits()
                 .forEach(
                         (key, range) -> {
                             if (previous != null && range.equals(previous.limits().get(key)))
                                 return;
                             double lower = next.radial() ? RadialBinding.lower(range) : range.min();
-                            handle.setLimit(axis(key), lower, range.max());
+                            var target = angular != null && key.ordinal() >= 3 ? angular : handle;
+                            target.setLimit(axis(key), lower, range.max());
                         });
     }
 }

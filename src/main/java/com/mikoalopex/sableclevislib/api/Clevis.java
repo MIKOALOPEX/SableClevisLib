@@ -231,8 +231,8 @@ public final class Clevis extends ConstraintSet<Clevis.Key, JointRef> {
 
     /**
      * Align the two picks once, then attach the requested joint. The factory receives the final
-     * solver frames in base/moving order. It must be pure and keep both frames. The base frame
-     * defines the axes. Only the finished joint survives a reload.
+     * solver frames in base/moving order. It must be pure and keep both frames. Motion axes are
+     * selected independently of the installation pose. Only the finished joint survives a reload.
      */
     public JointRef assemble(
             Key key,

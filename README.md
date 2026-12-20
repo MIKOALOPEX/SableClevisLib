@@ -24,7 +24,7 @@ The wand, command help and player feedback support English and Simplified Chines
 
 1. In Creative mode or with permission level 2, run `/clevis wand`. Hold the wand and press **Tab**.
 2. Choose a shared pivot connection. Allow rotation around X and lock the other five axes.
-3. Right-click the pivot on the first structure, then right-click the second structure. The first click sets the hinge position and axis. One side can be the world.
+3. Right-click the pivot on the first structure, then right-click the second structure. The first click sets the pivot. The hinge follows the first structure's local X axis, even on a top face. If you pick the world first, it follows the second structure. Choose **Rotation → Frame → Anchor** to turn around the face normal.
 4. Run `/clevis status` to inspect the connection or `/clevis id` to copy its UUID.
 
 Wand constraints are shared. Other authorized players can edit them. Bulk changes require permission level 2 and affect only constraints managed by the tools.

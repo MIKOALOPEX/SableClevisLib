@@ -36,13 +36,17 @@ record PlacementOptions(
         };
     }
 
-    // Axis[:min:max[:target:stiffness:damping:cap]]. Angles on the wire are degrees.
+    // Axis[:min:max[:target:stiffness:damping:cap]], optional !frame suffix, then @angles.
     static JointActions parseActions(String text) {
         int separator = text.indexOf('@');
+        String axes = separator >= 0 ? text.substring(0, separator) : text;
+        int marker = axes.indexOf(FrameChange.MARKER);
+        String basic = marker >= 0 ? axes.substring(0, marker) : axes;
+        var result = basicActions(basic);
         if (separator >= 0)
-            return basicActions(text.substring(0, separator))
-                    .layered(LayerMessage.parse(text.substring(separator + 1)));
-        return basicActions(text);
+            result = result.layered(LayerMessage.parse(text.substring(separator + 1)));
+        if (marker >= 0) result = FrameChange.applySuffix(result, axes.substring(marker), false);
+        return result;
     }
 
     private static JointActions basicActions(String text) {

@@ -139,7 +139,7 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
                 request.b()
                         .world(service.world())
                         .orElseThrow(() -> Diagnostic.state("b_unloaded", "B unloaded"));
-        Vector3d v = a.frame().transformInverse(b.point().sub(a.point()));
+        Vector3d v = request.movementCoordinates(a, b);
         if (request.rope() != null || request.radial()) {
             double distance = v.length();
             if (request.kind() == Joint.Kind.DISTANCE)

@@ -1,7 +1,11 @@
 package com.mikoalopex.sableclevislib.api;
 
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 import com.mikoalopex.sableclevislib.api.motion.Freedoms;
 import com.mikoalopex.sableclevislib.core.Diagnostic;
+
+import org.joml.Quaterniond;
+import org.joml.Vector3d;
 
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -36,7 +40,7 @@ public record Joint(Kind kind, Anchor a, Anchor b, JointMotion motion, JointOpti
     /** Replace the original pick history without moving either solver frame. */
     public Joint mounted(Mount original) {
         return withOptions(
-                new JointOptions(contacts(), load(), rope(), Objects.requireNonNull(original)));
+                options.settings(contacts(), load(), rope(), Objects.requireNonNull(original)));
     }
 
     public enum Kind {
@@ -88,12 +92,12 @@ public record Joint(Kind kind, Anchor a, Anchor b, JointMotion motion, JointOpti
     /** Replace the policy for all or a subset of driven axes. */
     public Joint load(LoadPolicy policy) {
         return withOptions(
-                new JointOptions(contacts(), Objects.requireNonNull(policy), rope(), mount()));
+                options.settings(contacts(), Objects.requireNonNull(policy), rope(), mount()));
     }
 
     public Joint rope(RopeSpec spec) {
         return withOptions(
-                new JointOptions(contacts(), load(), Objects.requireNonNull(spec), mount()));
+                options.settings(contacts(), load(), Objects.requireNonNull(spec), mount()));
     }
 
     public Joint reel(double length, double speed) {
@@ -150,6 +154,11 @@ public record Joint(Kind kind, Anchor a, Anchor b, JointMotion motion, JointOpti
                     "Native ropes do not support motor gain or turning off collisions");
         if (!a.dimension().equals(b.dimension()) || Objects.equals(a.body(), b.body()))
             throw Diagnostic.invalid("body_selection", "Select different bodies in one dimension");
+        if ((options.movement() != null || options.rotation() != null)
+                && (kind != Kind.GENERIC
+                        || motion.guide() != null && motion.guide().path() != null))
+            throw Diagnostic.invalid(
+                    "frame_kind", "Only editable motion supports separate reference axes");
         motion.validate(kind, b.isGround(), options.load().enabled());
     }
 
@@ -220,7 +229,7 @@ public record Joint(Kind kind, Anchor a, Anchor b, JointMotion motion, JointOpti
     }
 
     public Joint contacts(boolean enabled) {
-        return withOptions(new JointOptions(enabled, load(), rope(), mount()));
+        return withOptions(options.settings(enabled, load(), rope(), mount()));
     }
 
     /** Spring and distance both follow the line between two independent attachment points. */
@@ -259,6 +268,8 @@ public record Joint(Kind kind, Anchor a, Anchor b, JointMotion motion, JointOpti
     }
 
     public Joint drive(Axis axis, Drive drive) {
+        // A native free joint has no independent reference axes for a motor.
+        if (kind == Kind.FREE) return JointActions.from(this).applyTo(this).drive(axis, drive);
         if (axis == Axis.TX
                 && held()
                 && guide().autoLock
@@ -285,6 +296,68 @@ public record Joint(Kind kind, Anchor a, Anchor b, JointMotion motion, JointOpti
 
     public Freedoms freedoms() {
         return path() == null ? Freedoms.NONE : path().settings().freedoms();
+    }
+
+    /** Paths keep their reference choices alongside the editable follower coordinates. */
+    public AxisFrame movementFrame() {
+        return path() == null
+                ? Objects.requireNonNullElse(options.movement(), AxisFrame.ANCHOR)
+                : freedoms().movementFrame();
+    }
+
+    /**
+     * Measure displacement in the selected axes. Path geometry always stays in host coordinates.
+     */
+    public Vector3d movementCoordinates(Anchor.Pose first, Anchor.Pose second) {
+        var displacement =
+                first.frame().transformInverse(new Vector3d(second.point()).sub(first.point()));
+        if (path() != null || options.movement() == null) return displacement;
+        var basis = new Quaterniond();
+        var measured = new Quaterniond(first.frame()).conjugate().mul(second.frame());
+        movementFrame().resolve(a, b, first.frame(), measured, null, null, basis);
+        return basis.transformInverse(displacement);
+    }
+
+    public AxisFrame rotationFrame() {
+        return rotationChoice().forBase(a);
+    }
+
+    public AxisFrame rotationChoice() {
+        if (path() != null)
+            return layers() == null && canDrive(Axis.RX)
+                    ? AxisFrame.TANGENT
+                    : freedoms().rotationFrame();
+        if (kind == Kind.ROTARY) return AxisFrame.ANCHOR;
+        return Objects.requireNonNullElse(options.rotation(), AxisFrame.AUTO);
+    }
+
+    public Joint withMovementFrame(AxisFrame frame) {
+        Objects.requireNonNull(frame);
+        if (path() != null) return withFreedoms(freedoms().withMovementFrame(frame));
+        return withFrames(frame, rotationChoice());
+    }
+
+    public Joint withRotationFrame(AxisFrame frame) {
+        Objects.requireNonNull(frame);
+        if (path() != null) {
+            if (layers() == null && canDrive(Axis.RX))
+                throw Diagnostic.invalid("tangent_rotation", "Remove path-tangent rotation first");
+            return withFreedoms(freedoms().withRotationFrame(frame));
+        }
+        return withFrames(movementFrame(), frame);
+    }
+
+    private Joint withFrames(AxisFrame movement, AxisFrame rotation) {
+        if (radial() || rope() != null)
+            throw Diagnostic.invalid(
+                    "frame_kind", "Only editable motion supports separate reference axes");
+        if (movement.equals(movementFrame()) && rotation.equals(rotationChoice())) return this;
+        if (kind != Kind.GENERIC)
+            return JointActions.from(this)
+                    .withMovementFrame(movement)
+                    .withRotationFrame(rotation)
+                    .applyTo(this);
+        return withOptions(options.withFrames(movement, rotation));
     }
 
     public boolean held() {

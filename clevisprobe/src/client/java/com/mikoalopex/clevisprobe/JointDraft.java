@@ -63,6 +63,10 @@ final class JointDraft {
         if (step instanceof RouteMessage
                 && !steps.isEmpty()
                 && steps.getLast() instanceof RouteMessage) steps.removeLast();
+        if (step instanceof FrameChange frame
+                && !steps.isEmpty()
+                && steps.getLast() instanceof FrameChange previous
+                && previous.angular() == frame.angular()) steps.removeLast();
         steps.add(step);
         save(j, new DraftMessage(revision(), steps, packet().capture()));
     }

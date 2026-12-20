@@ -1,6 +1,5 @@
 package com.mikoalopex.clevisprobe;
 
-import com.mikoalopex.sableclevislib.api.Anchor;
 import com.mikoalopex.sableclevislib.api.Joint;
 import com.mikoalopex.sableclevislib.api.RailPath;
 import com.mikoalopex.sableclevislib.api.RotationLayers;
@@ -11,6 +10,7 @@ import com.mikoalopex.sableclevislib.api.geometry.PathDefinition.Point;
 import com.mikoalopex.sableclevislib.api.geometry.PathDefinition.Segment;
 import com.mikoalopex.sableclevislib.api.motion.Freedoms;
 import com.mikoalopex.sableclevislib.api.motion.MotionPlan;
+import com.mikoalopex.sableclevislib.api.motion.MotionPlan.Frame;
 import com.mikoalopex.sableclevislib.api.motion.MotionPlan.Layer;
 import com.mikoalopex.sableclevislib.api.motion.MotionPlan.Operation;
 
@@ -36,7 +36,6 @@ final class RouteEditor {
     private boolean detail;
     private MotionPlan base;
     private FreedomEditor freedom;
-    private Anchor host;
     private int tab;
     private Shape pending;
     private int insertion;
@@ -158,7 +157,6 @@ final class RouteEditor {
             base = table == null || baked ? null : table.editable();
         }
         original = j;
-        host = j.a();
         group = j.layers();
         draft = base;
         preview = table;
@@ -190,7 +188,7 @@ final class RouteEditor {
         tab = section;
         layers = tab == LINKS;
         if (tab == AXES) {
-            freedom = new FreedomEditor(panel, draft.freedoms(), i, host);
+            freedom = new FreedomEditor(panel, draft.freedoms(), i);
             return;
         }
         index = i;
@@ -436,23 +434,36 @@ final class RouteEditor {
     private void addRange(Freedoms.Item seed) {
         try {
             var axes = freedom.read();
-            freedom = new FreedomEditor(panel, axes, axes.items().size(), host, seed);
+            freedom = new FreedomEditor(panel, axes, axes.items().size(), seed);
             panel.refreshEditor();
         } catch (IllegalArgumentException e) {
             panel.feedback(Text.error(e));
         }
     }
 
+    Layer inFrame(Layer layer, Frame frame) {
+        if (!frame.capturesDirection()) return layer.inFrame(frame);
+        var a = ProbeClient.pose(original.a(), 1);
+        var b = ProbeClient.pose(original.b(), 1);
+        if (a == null || b == null)
+            throw Text.invalid("sableclevistest.angle_editor.waiting_for_load");
+        return layer.inFrame(frame, original.a(), original.b(), a.frame(), b.frame());
+    }
+
     private void addLayer(boolean spin) {
-        double rate =
-                path().closed() && preview != null
-                        ? 2 * Math.PI / new MotionPlan(path()).compile().length()
-                        : Math.PI / 4;
-        edit(
-                draft.add(
-                        spin
-                                ? Layer.rotate(new Point(0, 1, 0), Point.ZERO, rate)
-                                : Layer.translate(new Point(0, 1, 0), .1)));
+        var axis = new Point(0, 1, 0);
+        Layer layer;
+        if (spin) {
+            double rate =
+                    path().closed() && preview != null
+                            ? 2 * Math.PI / new MotionPlan(path()).compile().length()
+                            : Math.PI / 4;
+            layer =
+                    inFrame(
+                            Layer.rotate(axis, Point.ZERO, rate),
+                            original.a().isGround() ? Frame.BODY_B : Frame.BODY_A);
+        } else layer = Layer.translate(axis, .1);
+        edit(draft.add(layer));
         index = count() - 1;
         field = 0;
     }

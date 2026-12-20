@@ -56,15 +56,6 @@ record RouteAngles(MotionPlan plan, RotationLayers group) {
                 kept.add(item.enabled(false));
             } else kept.add(item);
         }
-        return new RouteAngles(
-                plan.withFreedoms(
-                        new Freedoms(
-                                kept,
-                                axes.frame(),
-                                axes.x(),
-                                axes.y(),
-                                axes.reference(),
-                                axes.mergeIdentical())),
-                change.group());
+        return new RouteAngles(plan.withFreedoms(axes.withItems(kept)), change.group());
     }
 }

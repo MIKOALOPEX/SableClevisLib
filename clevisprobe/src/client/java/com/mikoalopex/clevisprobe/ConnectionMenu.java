@@ -337,7 +337,7 @@ final class ConnectionMenu implements ProbePanel.Sheet {
         } else if (tab == Bench.Mode.ROPE)
             command += " " + DecimalField.parse(slack) + (secondWinch ? " b" : " a");
 
-        if (command.length() > (command.contains("@") ? LayerMessage.LIMIT : 240))
+        if (command.length() > (FrameChange.usesTextPacket(command) ? LayerMessage.LIMIT : 240))
             throw Text.invalid("sableclevistest.connection_menu.please_enter_a_shorter_number");
         PlacementRequest.parse(command.split(" "));
         return command;

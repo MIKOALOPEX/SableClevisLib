@@ -1,5 +1,6 @@
 package com.mikoalopex.sableclevislib.api.motion;
 
+import com.mikoalopex.sableclevislib.api.Anchor;
 import com.mikoalopex.sableclevislib.api.RailPath;
 import com.mikoalopex.sableclevislib.api.geometry.PathDefinition;
 import com.mikoalopex.sableclevislib.api.geometry.PathDefinition.Point;
@@ -8,6 +9,7 @@ import com.mikoalopex.sableclevislib.api.geometry.Routes;
 import com.mikoalopex.sableclevislib.core.Diagnostic;
 
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
@@ -52,7 +54,14 @@ public record MotionPlan(
     public enum Frame {
         PARENT,
         HOST,
-        TANGENT
+        TANGENT,
+        BODY_A,
+        BODY_B,
+        WORLD;
+
+        public boolean capturesDirection() {
+            return this == BODY_A || this == BODY_B || this == WORLD;
+        }
     }
 
     public record Layer(
@@ -63,12 +72,29 @@ public record MotionPlan(
             Point pivot,
             double offset,
             double gain,
-            boolean enabled) {
+            boolean enabled,
+            RailPath.Attitude captured) {
+        public Layer(
+                UUID id,
+                Operation operation,
+                Frame frame,
+                Point axis,
+                Point pivot,
+                double offset,
+                double gain,
+                boolean enabled) {
+            this(id, operation, frame, axis, pivot, offset, gain, enabled, null);
+        }
+
         public Layer {
             Objects.requireNonNull(id);
             Objects.requireNonNull(operation);
             Objects.requireNonNull(frame);
             Objects.requireNonNull(pivot);
+            if (frame.capturesDirection() != (captured != null))
+                throw Diagnostic.invalid(
+                        "layer_frame",
+                        "Capture the reference direction when setting the layer frame");
             if (axis.vector().lengthSquared() < 1e-16 || !Double.isFinite(offset + gain))
                 throw Diagnostic.invalid("layer_settings", "Invalid layer axis or gain");
             if (operation == Operation.ROTATE
@@ -103,8 +129,39 @@ public record MotionPlan(
                     true);
         }
 
+        /** A compiled route keeps the sampled direction relative to its host anchor. */
+        public Layer inFrame(
+                Frame target, Anchor a, Anchor b, Quaterniondc worldA, Quaterniondc worldB) {
+            if (!target.capturesDirection()) return inFrame(target);
+            var reference =
+                    switch (target) {
+                        case BODY_A -> AxisFrame.BODY_A;
+                        case BODY_B -> AxisFrame.BODY_B;
+                        case WORLD -> AxisFrame.WORLD;
+                        default -> throw new AssertionError(target);
+                    };
+            var measured = new Quaterniond(worldA).conjugate().mul(worldB);
+            var sample = new Quaterniond();
+            reference.resolve(a, b, worldA, measured, null, null, sample);
+            return new Layer(
+                    id,
+                    operation,
+                    target,
+                    axis,
+                    pivot,
+                    offset,
+                    gain,
+                    enabled,
+                    new RailPath.Attitude(sample.normalize()));
+        }
+
+        /** Choose the parent, host anchor or tangent without sampling a world pose. */
+        public Layer inFrame(Frame target) {
+            return new Layer(id, operation, target, axis, pivot, offset, gain, enabled);
+        }
+
         public Layer enabled(boolean value) {
-            return new Layer(id, operation, frame, axis, pivot, offset, gain, value);
+            return new Layer(id, operation, frame, axis, pivot, offset, gain, value, captured);
         }
     }
 
@@ -231,6 +288,7 @@ public record MotionPlan(
             var frame =
                     switch (layer.frame) {
                         case HOST -> new Quaterniond();
+                        case BODY_A, BODY_B, WORLD -> layer.captured.copy();
                         case PARENT -> orientation;
                         case TANGENT ->
                                 new Quaterniond().rotationTo(new Vector3d(1, 0, 0), tangent);

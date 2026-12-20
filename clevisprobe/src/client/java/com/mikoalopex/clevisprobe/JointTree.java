@@ -56,6 +56,7 @@ final class JointTree {
         AXIS,
         RELEASE,
         ROUTE,
+        FRAME,
         LOAD,
         FLEX,
         COLLISION

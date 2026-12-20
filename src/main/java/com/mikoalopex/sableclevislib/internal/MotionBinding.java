@@ -1,19 +1,64 @@
 package com.mikoalopex.sableclevislib.internal;
 
 import com.mikoalopex.sableclevislib.api.Joint;
+import com.mikoalopex.sableclevislib.api.RailPath;
+import com.mikoalopex.sableclevislib.api.motion.LateralFrame;
 import com.mikoalopex.sableclevislib.core.ConstraintSet.StepResult;
 import com.mikoalopex.sableclevislib.core.NativePair;
 
 import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintHandle;
+import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 
 import org.joml.Quaterniond;
+import org.joml.Vector3d;
 
 import java.util.Objects;
 
 /** Axis and path policies. Each dynamic axis is written by its assigned controller. */
 final class MotionBinding extends Binding {
     private final GenericConstraintHandle angular;
+    private final JointBasis basis;
+    private final LateralFrame lateral;
+    private final HeldFrame heldFrame;
+    private final Quaterniond worldA = new Quaterniond(), measured = new Quaterniond();
+
+    /** A stopped follower keeps its distance but its transverse axes may still move. */
+    private final class HeldFrame {
+        private final Quaterniond tangent,
+                attitude,
+                last = new Quaterniond(),
+                current = new Quaterniond(),
+                scratch = new Quaterniond();
+        private final Vector3d pivot, end;
+        private final RailPath.Cursor sample;
+        private boolean initialized;
+        long writes;
+
+        HeldFrame(Joint j) {
+            sample = j.path().at(j.guide().held(), new RailPath.Cursor());
+            tangent = GuideController.basis(new Vector3d(sample.tangent()));
+            attitude = j.path().orientation(sample.distance()).conjugate();
+            pivot = j.a().frame().transform(new Vector3d(sample.point())).add(j.a().point());
+            end = j.b().point();
+        }
+
+        void install(Joint j) {
+            if (initialized && !lateral.dynamic()) return;
+            lateral.orient(sample, tangent, current);
+            if (initialized && Math.abs(last.dot(current)) > 1 - 1e-13) return;
+            var h = (GenericConstraintHandle) handle;
+            var a = j.a();
+            var b = j.b();
+            h.setFrame1(pivot, scratch.set(a.qx(), a.qy(), a.qz(), a.qw()).mul(current));
+            h.setFrame2(
+                    end, scratch.set(b.qx(), b.qy(), b.qz(), b.qw()).mul(attitude).mul(current));
+            last.set(current);
+            initialized = true;
+            writes += 2;
+        }
+    }
+
     private final AxisRig rig;
     private final RotationRig rotations;
     private Joint applied;
@@ -24,15 +69,28 @@ final class MotionBinding extends Binding {
             ServerSubLevelContainer container, Joint joint, NativePair pair, double initialTravel) {
         super(pair, GuideController.effective(joint), joint);
         var freedoms = joint.freedoms();
-        var config = freedoms.rotates() ? AxisRig.angularConfiguration(joint) : null;
+        var config =
+                JointBasis.separate(joint)
+                        ? JointBasis.angular(joint)
+                        : freedoms.rotates() ? AxisRig.angularConfiguration(joint) : null;
         angular = config == null ? null : pair.add(config);
+        basis =
+                JointBasis.custom(joint)
+                        ? new JointBasis(joint, (GenericConstraintHandle) handle, angular)
+                        : null;
+        lateral = LateralFrame.forJoint(joint);
+        heldFrame = lateral != null && joint.held() ? new HeldFrame(joint) : null;
+        measure(joint);
+        if (basis != null) basis.update(worldA, measured);
+        if (heldFrame != null) heldFrame.install(joint);
         rig =
                 freedoms.active()
                         ? new AxisRig(
                                 joint,
                                 (GenericConstraintHandle) handle,
                                 angular,
-                                new Quaterniond(relativeFrame(joint)),
+                                measured,
+                                worldA,
                                 () ->
                                         Double.isFinite(initialTravel)
                                                 ? initialTravel
@@ -43,22 +101,29 @@ final class MotionBinding extends Binding {
         rotations =
                 joint.layers() == null
                         ? null
-                        : new RotationRig(pair, (GenericConstraintHandle) handle, joint);
+                        : new RotationRig(
+                                pair,
+                                angular == null ? (GenericConstraintHandle) handle : angular,
+                                joint);
+        if (rig != null && joint.held())
+            rig.update(null, null, measured, worldA, heldFrame == null ? null : heldFrame.current);
         update(container, joint, initialTravel);
     }
 
-    private Quaterniond relativeFrame() {
-        return relativeFrame(source);
-    }
-
-    private Quaterniond relativeFrame(Joint j) {
+    private void measure(Joint j) {
         var a = j.a();
         var b = j.b();
-        relative.set(a.qx(), a.qy(), a.qz(), a.qw());
-        if (host != null) relative.premul(host.logicalPose().orientation());
-        relative.conjugate();
-        if (follower != null) relative.mul(follower.logicalPose().orientation());
-        return relative.mul(b.qx(), b.qy(), b.qz(), b.qw()).normalize();
+        worldA.set(a.qx(), a.qy(), a.qz(), a.qw());
+        if (host != null) worldA.premul(host.logicalPose().orientation());
+        measured.set(worldA).conjugate();
+        if (follower != null) measured.mul(follower.logicalPose().orientation());
+        measured.mul(b.qx(), b.qy(), b.qz(), b.qw()).normalize();
+        if (lateral != null) lateral.pose(worldA, measured);
+    }
+
+    @Override
+    PhysicsConstraintHandle motorHandle(Joint.Axis key) {
+        return angular != null && key.ordinal() >= 3 ? angular : handle;
     }
 
     @Override
@@ -69,7 +134,7 @@ final class MotionBinding extends Binding {
                 || next.held()
                 || !source.a().equals(next.a())
                 || !source.b().equals(next.b())
-                || !next.path().equals(source.path())) return Double.NaN;
+                || !next.path().sameCenterline(source.path())) return Double.NaN;
         return source.held() ? source.guide().held() : position();
     }
 
@@ -83,6 +148,12 @@ final class MotionBinding extends Binding {
 
     public boolean reusable(Joint next) {
         if (!valid()) return false;
+        if (!source.movementFrame().equals(next.movementFrame())
+                || !source.rotationFrame().equals(next.rotationFrame())) return false;
+        if ((basis != null) != JointBasis.custom(next)) return false;
+        if (basis != null
+                && (!source.drives().keySet().equals(next.drives().keySet())
+                        || !source.limits().keySet().equals(next.limits().keySet()))) return false;
         if (!Objects.equals(source.layers(), next.layers())) return false;
         if (rotations != null && !source.drives().keySet().equals(next.drives().keySet()))
             return false;
@@ -133,7 +204,8 @@ final class MotionBinding extends Binding {
                             point -> {
                                 if (source.a().isGround()) return !container.inBounds(point);
                                 return host != null && host.getPlot().contains(point);
-                            });
+                            },
+                            lateral);
         else if (source == null
                 || !Objects.equals(source.guide(), request.guide())
                 || !source.drives().equals(request.drives())) controller.resetCommand();
@@ -144,7 +216,7 @@ final class MotionBinding extends Binding {
         }
         if (!next.limits().isEmpty()
                 && (applied == null || !next.limits().equals(applied.limits())))
-            applyLimits((GenericConstraintHandle) handle, next, applied);
+            applyLimits((GenericConstraintHandle) handle, angular, next, applied);
         Joint previous = applied;
         applied = next;
         boolean initial = source == null;
@@ -157,7 +229,7 @@ final class MotionBinding extends Binding {
                 && rotations == null
                 && request.locked().contains(Joint.Axis.RX)
                 && !request.freedoms().rotates()) {
-            controller.startAt(new Quaterniond(relativeFrame()));
+            controller.startAt(measured);
         }
         if (rotations != null || controlled()) step(container, 0);
         if (gains != MotorGains.RAW || previousGains != MotorGains.RAW) {
@@ -187,7 +259,8 @@ final class MotionBinding extends Binding {
                         follower,
                         controller == null ? null : controller.tangent(),
                         rig,
-                        rotations)
+                        rotations,
+                        basis)
                 && !initial) return;
         applyMotors(null);
         if (rig != null) rig.retune(gains);
@@ -200,15 +273,24 @@ final class MotionBinding extends Binding {
     }
 
     public boolean controlled() {
-        return rotations != null && rotations.dynamic(source)
+        return basis != null && basis.dynamic()
+                || heldFrame != null && lateral.dynamic()
+                || rotations != null && rotations.dynamic(source)
                 || gains != MotorGains.RAW
                 || controller != null
                 || spin != null
                 || monitorHold()
-                || rig != null && (rig.driven() || rig.followsB());
+                || rig != null && (rig.driven() || rig.dynamicFrame());
     }
 
     public StepResult step(ServerSubLevelContainer container, double dt) {
+        if (rotations != null
+                || spin != null
+                || basis != null && basis.dynamic()
+                || lateral != null && lateral.dynamic()
+                || rig != null && (rig.dynamicFrame() || rig.angularSpeed())) measure(source);
+        if (basis != null && basis.dynamic()) basis.update(worldA, measured);
+        if (heldFrame != null) heldFrame.install(source);
         if (gains != MotorGains.RAW && (nextSample -= dt) <= 0) {
             nextSample = 0.25;
             refreshGains(false);
@@ -222,28 +304,45 @@ final class MotionBinding extends Binding {
                 return StepResult.RELEASE;
         }
         var local = controller == null ? null : local(applied);
+        if (basis != null && local != null) basis.project(local);
         StepResult result =
                 controller == null
                         ? StepResult.CONTINUE
                         : controller.step(applied, (GenericConstraintHandle) handle, dt, local);
         if (result == StepResult.RELEASE) return result;
         if (rig != null) {
-            if (rig.followsB() || controller != null && controller.changed())
+            if (rig.dynamicFrame()
+                    || controller != null && controller.changed()
+                    || heldFrame != null && lateral.dynamic())
                 rig.update(
                         controller == null ? null : controller.tangent(),
                         controller == null ? null : controller.attitude(),
-                        rig.followsB() ? relativeFrame() : null);
+                        measured,
+                        worldA,
+                        controller != null
+                                ? controller.travelFrame()
+                                : heldFrame == null ? null : heldFrame.current);
             if (rig.driven()) {
                 if (local == null && rig.linearSpeed()) local = local(source);
-                rig.drive(
-                        rig.angularSpeed() ? relativeFrame() : null,
-                        dt,
-                        local,
-                        source.held() ? source.guide().held() : position());
+                rig.drive(measured, dt, local, source.held() ? source.guide().held() : position());
             }
         }
-        if (rotations != null) rotations.step(source, relativeFrame(), controller, gains, dt);
-        if (spin != null) spin.spin(applied, handle, container, position(), dt);
+        if (rotations != null) rotations.step(source, measured, worldA, controller, gains, dt);
+        if (spin != null) {
+            if (source.path() != null && controller != null)
+                measured.mul(relative.set(controller.attitude()).conjugate());
+            if (source.path() != null && controller == null) measure(applied);
+            spin.spin(
+                    applied,
+                    motorHandle(Joint.Axis.RX),
+                    measured,
+                    basis != null
+                            ? basis.angular()
+                            : controller != null && source.path() != null
+                                    ? controller.tangent()
+                                    : null,
+                    dt);
+        }
         return result;
     }
 
@@ -252,7 +351,9 @@ final class MotionBinding extends Binding {
     }
 
     public long frames() {
-        return (controller == null ? 0 : controller.frameChanges())
+        return (basis == null ? 0 : basis.writes)
+                + (heldFrame == null ? 0 : heldFrame.writes)
+                + (controller == null ? 0 : controller.frameChanges())
                 + (rig == null ? 0 : rig.frames())
                 + (rotations == null ? 0 : rotations.frames);
     }

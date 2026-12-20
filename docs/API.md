@@ -121,7 +121,7 @@ var rope = service.create(Clevis.Key.fresh(owner), Joints.rope(a,b,spec));
 rope.edit(j -> j.rope(j.rope().winch(RopeSpec.End.A)));
 ```
 
-- JointActions.freeRotation() 一次放开三个旋转方向。rotation(axis,min,max) 打开单轴并限位，rotation(axis,range,drive) 可同时带驱动，range 或 drive 可传 null。可连用多次设置不同轴。API 角度用弧度，工具输入用度。connect 和 weld 便捷方法均默认关闭两端碰撞，最终只创建一条普通关节。要自定义接触可继续用 Mount.bind 和 assemble。
+- JointActions.freeRotation() 一次放开三个旋转方向。rotation(axis,min,max) 打开单轴并限位，rotation(axis,range,drive) 可同时带驱动，range 或 drive 可传 null。可连用多次设置不同轴。API 角度用弧度，工具输入用度。connect 和 weld 便捷方法均默认关闭两端碰撞，最终生成一条逻辑记录。要自定义接触可继续用 Mount.bind 和 assemble。
 - 立即与平滑焊接使用相同的确认步骤。达到目标后暂时锁住姿态，下一刻起检查两挂点间距不超过 1/32 格且完整朝向误差不超过 0.5 度，再放开指定方向并保存。默认持续等待，指定正数等待上限后才会因超时失败。
 - Attraction 按顺序设置靠近刻数、最大挂点距离、到达后保持刻数、刚度、阻尼、力上限、总超时刻数、到达容差和是否允许两端碰撞。末尾可再传 Attraction.Mode，省略时为 POINT。用 ref.attraction() 查询临时吸附参数。超时、超距、端点失效或移除会结束。运行中可查询和移除，不能原地改为持久关节。批量编辑请先排除临时请求。临时状态不写入 Clevis 存储。
 - POINT 只控制两点间距，靠近时抑制侧向摆动，目标距离为零后沿三个方向拉住选点。FACE 复用相同的位置控制，额外用一个临时通用关节对齐两个选点的局部 X 正方向，让它们在世界中相反，保留绕法向的转动。转向沿最短路径平滑过渡，至少用 2 刻避免一步翻转。距离达标且朝向偏差不超过 2 度才开始保持。移动力上限逐轴生效，不限制转向。三种模式均在松开时释放全部临时关节。
@@ -135,6 +135,27 @@ rope.edit(j -> j.rope(j.rope().winch(RopeSpec.End.A)));
 
 `Attraction.exact(twistRadians)` 设置精确贴合的附加转角。再次选择 `Mode.EXACT` 保留该角度，切换到点吸附或普通贴面会清零。
 
+### 移动参考系和旋转参考系
+
+```java
+import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
+```
+
+```java
+var motion = JointActions.of(Joint.Axis.TX, Joint.Axis.RY)
+    .withMovementFrame(AxisFrame.WORLD)
+    .withRotationFrame(AxisFrame.BODY_B)
+    .rotation(Joint.Axis.RY, -Math.PI / 6, Math.PI / 6);
+var ref = service.weld(Clevis.Key.fresh(owner), a, b, Weld.DEFAULT, motion);
+```
+
+同一份 `motion` 可交给 `service.connect` 或 `motion.between(a, b)`。修改已经建立的关节可用 `ref.edit(j -> j.withRotationFrame(AxisFrame.AUTO))`，移动方向保持原值。需要增减运动轴时，以 `JointActions.from(j)` 为起点，用 `applyTo(j)` 保留原关节上仍适用的限位和驱动。
+
+- `ANCHOR` 是普通移动的默认值。`AUTO` 仅用于旋转，默认跟随 A 的子结构轴，A 为地面时跟随 B。`rotationChoice()` 保留自动选择，`rotationFrame()` 返回解析后的参考系。`Joints.rotary` 默认开放物体的 RX。若希望沿挂点法线旋转，显式选 `ANCHOR`。
+- `BODY_A` 和 `BODY_B` 跟随对应端的本地轴，`WORLD` 固定在世界方向。连接的 A 是第一选点。焊接的 A 是基座，B 为移动端，有地面时地面始终为 A。挂点和贴面角度决定装配姿态，运动轴、限位和驱动都相对装配后的零位生效。
+- `new AxisFrame(AxisFrame.Space.BODY_A, x, y)` 接收两个 `PathDefinition.Point` 方向。X 保持给定方向，Y 用于确定绕 X 的朝向，Z 按右手规则生成。零向量和共线输入会被拒绝。`Joints.combine` 要求双方使用一致的移动轴和旋转轴。
+- 普通关节在移动和旋转都需要定向且两套轴不同时才分开提交，仍共享一条记录。静态轴在装配时设置，跟随运动的轴在方向发生变化时才重写。角度组、路径和锁定各自保留所需的控制。
+
 ### 普通动作、连接与焊接的分段旋转
 
 ```java
@@ -147,7 +168,7 @@ var link = service.connect(Clevis.Key.fresh(owner), a, b, motion);
 // Pass the motion to weld to align the selected faces first.
 ```
 
-- 独立工程的 Consumer.layeredRotation 演示两种入口。主轴沿 A 的选点框架，叠加轴随主轴转动。任意两根不同的旋转轴可以组合。仅用一根轴时，child 和每个 Band 的 allow 均传 null。单组支持 1 至 16 段。可将一个分段交给下一组处理，最多使用三个不同旋转轴。
+- 独立工程的 Consumer.layeredRotation 演示两种入口。主轴使用所选旋转参考系，叠加轴随主轴转动。任意两根不同的旋转轴可以组合。仅用一根轴时，child 和每个 Band 的 allow 均传 null。单组支持 1 至 16 段。可将一个分段交给下一组处理，最多使用三个不同旋转轴。
 - 构造器用弧度，AngleArc.degrees 和 Band.degrees 用度数。AngleArc.reverse() 返回互补弧，wraps() 判断是否经过正负 180 度，relation() 区分分离、相接、重叠、相同。contains 和 distance 查询是否越界以及超出弧段的最小角距离。单点主轴段无效，整圈用 AngleArc.FULL。
 - Overlap.REJECT 默认由示例和配置棒选用。FIRST、LAST 按列表的先后顺序选定重叠区域的叠加限位。相接不算冲突。at(angle) 查询对应段，落在空白处返回 null。component(angle) 合并相接与重叠的主轴范围，选取包含当前角度或距离最近的连续部分。
 - 已匹配轴的通用关节可通过 ref.edit(j -> j.withLayers(layers)) 更新，withLayers(null) 移除。普通旋转限位和分段限位不可重复设置。驱动的请求目标保持不变，运行时按所在段限制实际目标。RotationLayers.Reader 可对相对姿态读取两根轴的实际角度。
@@ -201,9 +222,9 @@ ref.edit(Joint::resume);
 - `layers` 可直接使用上节的 X → Z 组合。独立工程另有 `Consumer.rotatingCarriage` 的三轴示例。同一逻辑记录保存路径、旋转和驱动，沿路径行程用 TX 控制。角度组按路径的独立旋转参考轴测量，先扣除按行程安排的姿态，旋转控制与行程使用不同原生句柄。
 - `withLayers` 在路径上同步放开组内轴、锁住组外轴。清空组时锁住三根旋转轴。移除正在驱动的轴前，先调用 `release(axis)`。切线旋转 `twist`、启用的独立旋转和角度组三者互斥，横向移动及按行程安排的动作可共存。路径编辑器把分段、参考轴与路径草稿一起提交，服务器按当前修订号校验。
 - XY、XZ、YX、YZ、ZX、ZY 分别表示前一轴带动后一轴。所有分支共用轴顺序，第三轴可以继续拆分区间。子段缺失表示该段下级保持零位，重开时树里保留空分支。普通单段未跨界时由工具沿用原生限位，不额外启用分段控制器。
-- 保留原挂点顺序的有限直线滑轨可通过 `Joints.asTrack` 连同角度组和驱动转为路径。如果 B 是地面且已有角度组，转换需要交换两端，会改变旋转顺序的含义，此时不自动转换。
+- 保留原挂点顺序的有限直线滑轨可通过 `Joints.asTrack` 连同角度组和驱动转为路径。移动方向必须能固定到路径宿主。若 B 是地面且已有角度组，转换需要交换两端，会改变旋转顺序的含义，此时不自动转换。
 
-### 路径上的独立旋转
+### 路径上的移动与旋转
 
 ```java
 // Freedoms and MotionPlan are in com.mikoalopex.sableclevislib.api.motion.
@@ -211,12 +232,15 @@ var lower = Freedoms.Item.free(Joint.Axis.RY)
     .limits(new Joint.Range(0, Math.toRadians(20)));
 var upper = Freedoms.Item.free(Joint.Axis.RY)
     .limits(new Joint.Range(Math.toRadians(35), Math.toRadians(40)));
-var axes = Freedoms.NONE.reference(Freedoms.Reference.BODY_B)
+var axes = Freedoms.NONE.withMovementFrame(AxisFrame.TANGENT)
+    .withRotationFrame(AxisFrame.BODY_B)
     .add(lower).add(upper);
 var updated = plan.withFreedoms(axes);
 ```
 
-独立旋转共用一组正交参考轴，一个方向只提交一条有效的原生通道。设置两个方向的角度范围即可获得双轴受限运动，不额外创建万向节。BODY_A 和 BODY_B 分别使用基座、活动物体本地坐标系，B 需要跟随物体姿态更新。PATH 使用原有的挂点、联动后或切线参考系。orient 会切回 PATH，如需自定义物体参考轴，请在 orient 之后设置 reference。
+路径通过 `Freedoms` 保存两套参考系，也可以直接调用 `Joint.withMovementFrame` 和 `Joint.withRotationFrame`。TX 是路径行程。横向移动默认用 `TANGENT`，其他参考系会把所选 Y 轴投影到垂直轨道的平面内，只启用 TZ 时优先投影 Z 轴。参考轴与切线平行时会借用另一轴确定方向。独立旋转默认用 `AUTO`，也可选 `TANGENT` 或 `LINKED` 跟随切线或联动姿态。`twist` 专指绕切线转动，先关闭它才能换旋转参考系。每个独立旋转方向只提交一条有效通道。
+
+`MotionPlan.Layer` 的行程动作会预先编译。`layer.inFrame(MotionPlan.Frame.BODY_B, a, b, worldA, worldB)` 记录选择时 B 的朝向。`worldA`、`worldB` 是两个挂点的世界姿态四元数，可从 `Anchor.world(level)` 返回的姿态调用 `frame()` 取得。`BODY_A` 和 `WORLD` 同样只采样一次。编译后不会实时重算几何。需要持续跟随物体时请使用独立运动。上一层、挂点和切线可直接用 `layer.inFrame(frame)` 选择 `PARENT`、`HOST` 或 `TANGENT`。
 
 默认忽略标识、逐一比较其余参数。完全一致时保留原记录及 UUID。调用 axes.mergeIdentical(false) 后再添加，可保留多条同参记录，求解仍共享通道。仅开发者能改此设置。区间不同则分开保存，同驱动的相交区间合并求解。相交但驱动不同、同轴多条设置缺少限位时拒绝。分离的区间在建立或重建时选包含当前角度或最近的一段。中间是禁止通过的角度，无主动跨段切换。角度使用弧度。
 

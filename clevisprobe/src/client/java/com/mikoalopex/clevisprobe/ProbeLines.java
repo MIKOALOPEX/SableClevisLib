@@ -89,7 +89,8 @@ final class ProbeLines {
         PathOutline.clear();
     }
 
-    static RailPath.Sample locate(Joint joint, RailPath path, Vector3d relative) {
-        return JointLines.locate(joint, path, relative);
+    static RailPath.Sample locate(
+            Joint joint, RailPath path, Vector3d relative, ProbeClient.Pose a, ProbeClient.Pose b) {
+        return JointLines.locate(joint, path, relative, a, b);
     }
 }

@@ -11,6 +11,7 @@ import com.mikoalopex.sableclevislib.core.Diagnostic;
 
 import net.minecraft.server.level.ServerLevel;
 
+import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
 import java.util.EnumMap;
@@ -19,7 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Side-effect-free factories. All directions refer to the supplied anchor frames. */
+/** Side-effect-free factories. Mounting geometry and motion axes are independent. */
 public final class Joints {
     private Joints() {}
 
@@ -100,7 +101,7 @@ public final class Joints {
     }
 
     public static Joint rotary(Anchor a, Anchor b) {
-        return Joint.of(Joint.Kind.ROTARY, a, b);
+        return JointActions.of(RX).between(a, b);
     }
 
     public static Joint free(Anchor a, Anchor b) {
@@ -147,11 +148,20 @@ public final class Joints {
                 host, moving.atWorld(level, new Anchor.Pose(point.point(), base.frame())), path);
     }
 
+    private static boolean fixedDirection(Joint j) {
+        return switch (j.movementFrame().space()) {
+            case WORLD -> j.a().isGround() || j.b().isGround();
+            case BODY_B -> j.layers() == null || j.b().isGround();
+            default -> true;
+        };
+    }
+
     public static boolean editableSlider(Joint j) {
         var range = j.limits().get(TX);
         return j.kind() == Joint.Kind.GENERIC
                 && j.path() == null
                 && range != null
+                && fixedDirection(j)
                 && range.max() > range.min()
                 && !j.locked().contains(TX)
                 && j.locked().containsAll(EnumSet.of(TY, TZ))
@@ -163,6 +173,9 @@ public final class Joints {
     /** Express signed slider coordinates as distance from the lower endpoint. */
     public static Joint asTrack(Joint j) {
         if (j.path() != null) return j;
+        if (!fixedDirection(j))
+            throw Diagnostic.invalid(
+                    "moving_track", "A moving reference cannot define a fixed path");
         if (!editableSlider(j))
             throw Diagnostic.invalid(
                     "slider_required", "A linear slider with a finite travel range is required");
@@ -170,7 +183,25 @@ public final class Joints {
         boolean flip = j.b().isGround();
         double lo = flip ? -range.max() : range.min(), hi = flip ? -range.min() : range.max();
         int sign = flip ? -1 : 1;
-        var path = RailPath.between(new Vector3d(lo, 0, 0), new Vector3d(hi, 0, 0));
+        // Conversion requires the direction to stay fixed in the new host. Locked
+        // angular coordinates identify the two picked frames at the neutral pose.
+        var basis = new Quaterniond();
+        j.movementFrame()
+                .resolve(
+                        j.a(),
+                        j.b(),
+                        (flip ? j.b() : j.a()).frame(),
+                        new Quaterniond(),
+                        null,
+                        null,
+                        basis);
+        var path =
+                RailPath.between(
+                        basis.transform(new Vector3d(lo, 0, 0)),
+                        basis.transform(new Vector3d(hi, 0, 0)));
+        var rotation = j.rotationChoice();
+        if (flip) rotation = rotation.swappedBodies();
+        path = path.withFreedoms(path.settings().freedoms().withRotationFrame(rotation));
         var out =
                 track(flip ? j.b() : j.a(), flip ? j.a() : j.b(), path)
                         .contacts(j.contacts())
@@ -234,6 +265,8 @@ public final class Joints {
                 || second.kind() != Joint.Kind.GENERIC
                 || !first.a().equals(second.a())
                 || !first.b().equals(second.b())
+                || !first.movementFrame().equals(second.movementFrame())
+                || !first.rotationFrame().equals(second.rotationFrame())
                 || first.contacts() != second.contacts()
                 || first.guide() != null
                 || second.guide() != null)
@@ -289,6 +322,6 @@ public final class Joints {
                         drives,
                         null,
                         first.layers() != null ? first.layers() : second.layers()),
-                new JointOptions(first.contacts(), first.load(), null, mount));
+                first.options().settings(first.contacts(), first.load(), null, mount));
     }
 }
