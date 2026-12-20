@@ -129,17 +129,15 @@ rope.edit(j -> j.rope(j.rope().winch(RopeSpec.End.A)));
 - RopeTransfer.move(from, to, blocks, speed) 接收两条运行中的绳索，要求两绞盘端具有同一物体标识及相同局部位置。操作将源绳目标减短、接收绳目标加长，基于实际放绳量计算，替换原目标。调用方决定何时转移、方向与转移量。两边独立运行，一边被停用、卸载或另发命令时需要调用方协调。没有自动滑移或模拟绳钩张力的逻辑。
 - 工具未选中记录且处于默认首页时，按两端距离每约 20 刻刷新附近绳索，最多 5 根。所选绳索每刻取样，其他可见绳索每 3 刻取样，每条最多 64 点。变化才发线段，客户端按前后帧插值。绞盘 B 反转原生挂接顺序，ropePoints 的对外顺序始终从 A 到 B。
 
+`Attraction.exact(twistRadians)` 设置精确贴合的附加转角。再次选择 `Mode.EXACT` 保留该角度，切换到点吸附或普通贴面会清零。
+
 ### 负载适配
 
 `joint.load(LoadPolicy.of(0.5))` 按负载比的平方根调整所有驱动轴的刚度和阻尼。只调整部分轴时可用 `new LoadPolicy(0.5, 1, 1, Set.of(Joint.Axis.TX, Joint.Axis.RZ))`。前三项依次是强度、参考质量和参考转动惯量。强度范围为 0 至 1，使用 `LoadPolicy.OFF` 关闭。没有启用适配的轴保持原始增益。
 
-`Attraction.exact(twistRadians)` 设置精确贴合的附加转角。再次选择 `Mode.EXACT` 保留该角度，切换到点吸附或普通贴面会清零。
-
 ### 移动参考系和旋转参考系
 
-```java
-import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
-```
+使用 `com.mikoalopex.sableclevislib.api.motion.AxisFrame` 分别指定两组方向。下例沿世界 X 滑动，并允许被焊接的物体绕自己的 Y 轴转动 ±30°。
 
 ```java
 var motion = JointActions.of(Joint.Axis.TX, Joint.Axis.RY)
