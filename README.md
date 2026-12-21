@@ -15,6 +15,7 @@ Built for **Minecraft 1.21.1**, **NeoForge 21.1.228+** and **Java 21**. Requires
 | LDLib2 2.2.23+ | Configuration wand, commands and visual guides |
 | Sable Photomancy 1.0.1+ | Copy connections between moving structures. Synaxis can store its own data in the same blueprint. |
 | Create 6.0.10+ | Schematic and Quill, Creative placement and Schematicannon printing |
+| Create Aeronautics: Toolgun 0.3.9 or 0.4.0 | Native `.excraft` blueprints, portable printers and vehicle containers at 100% scale |
 
 ## License
 

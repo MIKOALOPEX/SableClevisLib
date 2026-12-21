@@ -25,6 +25,7 @@ Attach the corresponding `-javadoc.jar` in your IDE. Only the main JAR belongs o
 | `groundHinge` | Selects a loaded body by UUID and pivots it at a world point |
 | `openStore`, `watch`, `adjust`, `remove` | Persists the carriage, observes failures, changes travel and removes it |
 | `registerDoors`, `openDoors`, `door`, `removeDoor` | Opts a separate owner into blueprint copying and tracks the original by UUID |
+| `captureLinks`, `restoreLinks` | Save a selection and restore its connections using a blueprint provider's body mapping |
 | `spring` | Adds a spring with a specified rest length |
 | `attach` | Joins two bodies at a shared pivot and allows rotation and limited travel along X |
 | `raw` | Configures a native Sable joint using pre-aligned local frames |

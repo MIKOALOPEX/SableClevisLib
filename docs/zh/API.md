@@ -36,7 +36,7 @@
 
 用 `Joints` 工厂创建不可变的 `Joint`。声明由类型、两个挂点、`JointMotion` 和 `JointOptions` 组成。前者包含锁定、限位、驱动、导向和角度组，后者包含碰撞、负载、绳索和安装信息。修改其中一组时，另一组可以直接复用。需要原子替换一组参数时，构造完整声明后一次提交。构造器会校验类型、挂点与两组设置能否配合使用。
 
-Javadoc 覆盖 `core`、`api`、`api.geometry`、`api.motion` 的公开类型和受保护的扩展方法，以及 `compat.BlueprintOwners`。`internal` 中的求解、绑定与控制器由库管理。探针的命令、网络协议、权限和界面属于工具实现。
+Javadoc 覆盖 `core`、`api`、`api.geometry`、`api.motion` 的公开类型和受保护的扩展方法，以及 `compat.BlueprintOwners` 和 `compat.common` 中的蓝图接口。`internal` 中的求解、绑定与控制器由库管理。探针的命令、网络协议、权限和界面属于工具实现。
 
 ## 生命周期
 
@@ -63,6 +63,7 @@ Javadoc 覆盖 `core`、`api`、`api.geometry`、`api.motion` 的公开类型和
 | 沿轨道移动时叠加旋转 | [路径上的分段联动](#路径上的分段联动) | `rotatingCarriage` |
 | 查找并修改已有约束 | [创建与跟踪](#创建与跟踪)、[查询与批量操作](#查询与批量操作) | `attach`、`watch`、`adjust`、`remove` |
 | 接入蓝图复制 | [蓝图接入](#蓝图接入) | `registerDoors`、`openDoors`、`door`、`removeDoor` |
+| 接入其他蓝图工具 | [通用蓝图接口](#接入自己的蓝图工具) | `captureLinks`、`restoreLinks` |
 | 直接给 Sable 提交原生约束 | [物理步与开销](#物理步与开销) | `raw`、`adjustRaw`、`removeRaw` |
 
 ## 创建与跟踪
@@ -371,16 +372,26 @@ var updated = plan.withFreedoms(axes);
 
 ### 蓝图接入
 
-[兼容层](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/)独立编译。两个适配器可独立加载，复用同一套挂点换算、筛选和成组恢复逻辑。
+[兼容层](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/)独立编译。各适配器按需加载，复用同一套挂点换算、筛选和成组恢复逻辑。
 
 - Sable Photomancy 1.0.1 及以上通过蓝图事件接入，Synaxis 通过同一套事件管理自己的数据。
 - Create 6.0.10 及以上通过独立的 Create 兼容包接入蓝图与笔、创造放置和蓝图大炮。只在 Create 可用时应用对应的 Mixin。无需安装 Photomancy 或 Synaxis。Create 蓝图中的其他模组数据由对应模组处理。
+- Toolgun 0.3.9 和 0.4.0 通过原生 `.excraft` 蓝图接入，按原尺寸恢复。便携打印机与载具容器共用同一放置流程，无需安装 Photomancy 或 Synaxis。
 
 配置棒随工具启用。第三方模组默认不参与复制。如果你的约束可以独立复制，不依赖额外的方块数据或原来的编号，可在初始化时调用 `com.mikoalopex.sableclevislib.compat.BlueprintOwners.register(owner)`。保存和放置时，该所有者都需要先在相应维度调用 `persist(owner, name)`。仅接受以 UUID 为槽名、已生效且两端都属于选中物体的持久约束。接地、跨选区、临时吸附和未完成的装配都会跳过。
 
-复制会保留原始选点、求解挂点、移动与旋转参考系、绳索当前放出长度及目标。放置时由蓝图会话重新分配约束和独立禁碰批次的 UUID，待物体建立后按所有者成组创建。缺少物体的条目会被跳过。只在导出、放置和蓝图大炮施工期间处理，不持续扫描世界。
+复制会保留原始选点、求解挂点、移动与旋转参考系、绳索当前放出长度及目标。放置时由蓝图会话重新分配约束和独立禁碰批次的 UUID，待物体建立后按所有者成组创建。普通复制允许跳过缺少物体的条目，载具容器要求完整提交已保存的记录。只在收集、放置和打印期间处理，不持续扫描世界。
 
 每张蓝图最多携带 1024 条 Clevis 记录，单条请求最多 1 MiB，合计最多 4 MiB。导出超过任一上限时会在服务端记录警告，整组 Clevis 数据跳过。请分组保存大型结构。
+
+### 接入自己的蓝图工具
+
+公开接口位于 `compat.common`，使用 `BlueprintFrames` 和 `BlueprintJoints`。可编译示例见 [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java) 的 `captureLinks` 和 `restoreLinks`。请在对应维度的服务端线程调用，避开物理回调。
+
+1. 为每个选中的物体分配唯一编号，传入 `BlueprintFrames.relative(index, sourceId, sourceOrigin)`。原点是蓝图工具在物体存储区中选作局部零点的方块，物体整体的旋转由蓝图工具处理。
+2. 用独立的 NBT 子标签调用 `BlueprintJoints.capture(level, frames, data)`，把结果和原物体映射一起保存。检查 `SaveResult.saved()` 和 `limitExceeded()`。零条也可能表示全部记录被筛掉。收纳原件前必须另行核对成品数据是否包含所有预期键。普通复制可用不返回统计的 `save`。
+3. 放置时，用编号和原物体 UUID 同时核对本次映射，返回 `new BlueprintFrames(index, newBodyId, newOrigin)`。只允许指向本次新建的物体。为每个不同的源 UUID 分配一个新 UUID。每次放置时，Clevis 对每个源 UUID 只调用一次分配函数，共用同一禁碰批次的记录会自动复用结果。
+4. 普通复制用 `place`，当场解析映射，稍后成组创建，允许跳过无效或不可用的记录。收纳还原则在蓝图工具仍能撤销放置时调用 `restore`。它同步校验和提交，提交失败时撤销已提交的组。调用方需撤销物体放置并保留原容器数据。若之后主动取消放置，调用方还需移除返回的约束组。物理约束在下一次维度统一提交时才会激活。
 
 ### Create 的保存和施工边界
 

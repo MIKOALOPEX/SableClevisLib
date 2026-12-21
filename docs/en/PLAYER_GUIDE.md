@@ -8,7 +8,7 @@ English · [简体中文](../zh/PLAYER_GUIDE.md)
 
 1. Install Sable and its dependencies as listed in the [README](../../README.md). Put the main SableClevisLib JAR in your game's `mods` folder. The `-javadoc.jar` contains developer documentation. Keep it outside the game directory.
 2. To use the wand, install **LDLib2 2.2.23 or later**. The tool activates automatically. You can skip LDLib2 if you only need the library for other mods. In multiplayer, use matching versions and tool settings on the client and server.
-3. To copy a build, install Create or Sable Photomancy with its dependencies. Each works independently. See [Copying builds](#copying-builds) for the steps for each tool.
+3. To copy a build, install Create, Sable Photomancy or Create Aeronautics: Toolgun with the dependencies of your chosen tool. See [Copying builds](#copying-builds) for the steps for each tool.
 
 The wand, command help and action messages follow your Minecraft language setting. English and Simplified Chinese are available. Other languages use English. Players on the same server can choose different languages.
 
@@ -310,6 +310,7 @@ Selecting 3 bodies creates 3 pairs. Selecting 12 creates 66. The tool limits a r
 |---|---|---|
 | Place a copy directly | Create's Schematic and Quill or Sable Photomancy | Select the connected bodies together and wait for **Running**. |
 | Build with materials in Survival | Create's Schematicannon | Keep the original schematic and cannon, supply materials and gunpowder, and load the destination chunks. |
+| Copy or pack a vehicle | Toolgun 0.3.9 or 0.4.0 | Load the full vehicle and place at 100% scale. |
 | Include Synaxis connections | Sable Photomancy | Keep Synaxis and the other mods used by the bodies. Each mod handles its own connections. |
 
 ### Copy with a Create schematic
@@ -329,7 +330,14 @@ Selecting 3 bodies creates 3 pairs. Selecting 12 creates 66. The tool limits a r
 
 Use Photomancy's blueprint tool to select connected bodies together, save and place them. Each copy has its own connections, welds, springs, paths, ropes and collision exclusions. Edit or remove them independently. If Synaxis is installed, it handles the links it created.
 
-### What both tools keep
+### Copy or pack a vehicle with Toolgun
+
+1. Load the entire vehicle and let its connections reach **Running**. Save a native `.excraft` blueprint with Toolgun. Clevis follows active connections to other loaded parts, including distant ones. Disabling collisions alone does not pull another vehicle into the selection.
+2. Place the blueprint with Toolgun or its portable printer. You can rotate the copy. **Use 100% scale to keep Clevis connections.** Other scales place the vehicle without those connections. Use the original file to try again.
+3. To move the original, use a reusable or disposable vehicle container. Check your selection first. Packing removes the original, and ground links do not travel. If a required connection is pending or the archive is incomplete, packing stops before removal. Load missing parts and let the joints settle before retrying.
+4. If a packed connection cannot be read or submitted, keep the filled item. Restore the required mods and try again. Keep a backup before moving valuable machines. A successful submission still needs the physics engine to activate the joints.
+
+### What a copy keeps
 
 **Ground connections stay out of blueprints.** Suppose a door is hinged to a vehicle and the vehicle is fixed to ground. Copy the whole vehicle and the door stays hinged, but the copy can move. Copy just the door and it has no link back to the original vehicle. The original ground connection and hinge stay intact.
 
@@ -340,6 +348,7 @@ Let welds finish before saving. Temporary attractions, unfinished assemblies and
 Finish any cannon prints first. Back up your world and blueprint files. Keep Sable, your blueprint mod and the other mods used by the structure. Check for mods that require Clevis before removing it.
 
 - **Direct placement with Create in Creative mode or with Photomancy.** Both tools can read the original structure. They ignore Clevis joints, ropes and collision exclusions. Parts held up by constraints can fall or separate.
+- **Toolgun.** Empty vehicle containers before uninstalling Clevis. Keep the original `.excraft` file. Using a filled container without Clevis can consume its contents without restoring the connections.
 - **Create Schematicannon.** Without Clevis the cannon cannot print physical bodies or resume that portion of a job. A schematic containing only physical bodies may appear empty and the schematic item may turn blank. You can still use the file on disk for direct placement.
 
 Keep the original blueprint files with their constraint data. To restore the connections, reinstall Clevis and place a new copy from the original file. Copies placed while Clevis was absent will not gain connections automatically.

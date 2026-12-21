@@ -1,4 +1,4 @@
-package com.mikoalopex.sableclevislib.compat.create;
+package com.mikoalopex.sableclevislib.compat;
 
 import static com.mikoalopex.sableclevislib.compat.Integrations.MIN_CREATE;
 
@@ -12,15 +12,25 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import java.util.List;
 import java.util.Set;
 
-/** Keep Create types out of class loading when the optional host is absent. */
-public final class CreateGate implements IMixinConfigPlugin {
+/** Load only adapters for supported optional hosts. */
+public final class AdapterGate implements IMixinConfigPlugin {
+    private static final Set<String> TOOLGUN_VERSIONS = Set.of("0.3.9", "0.4.0");
     private boolean active;
 
     @Override
     public void onLoad(String pkg) {
+        var mods = LoadingModList.get().getMods();
+        if (pkg.contains(".toolgun.")) {
+            active =
+                    mods.stream()
+                            .filter(mod -> mod.getModId().equals("create_aeronautics_toolgun"))
+                            .anyMatch(
+                                    mod -> TOOLGUN_VERSIONS.contains(mod.getVersion().toString()));
+            return;
+        }
         var minimum = new DefaultArtifactVersion(MIN_CREATE);
         active =
-                LoadingModList.get().getMods().stream()
+                mods.stream()
                         .filter(mod -> mod.getModId().equals("create"))
                         .anyMatch(mod -> mod.getVersion().compareTo(minimum) >= 0);
     }

@@ -31,6 +31,8 @@ import com.mikoalopex.sableclevislib.api.RotationLayers;
 import com.mikoalopex.sableclevislib.api.Weld;
 import com.mikoalopex.sableclevislib.api.motion.AxisFrame;
 import com.mikoalopex.sableclevislib.compat.BlueprintOwners;
+import com.mikoalopex.sableclevislib.compat.common.BlueprintFrames;
+import com.mikoalopex.sableclevislib.compat.common.BlueprintJoints;
 import com.mikoalopex.sableclevislib.core.ConstraintSet;
 import com.mikoalopex.sableclevislib.core.Diagnostic;
 import com.mikoalopex.sableclevislib.core.NativeConstraints;
@@ -38,12 +40,15 @@ import com.mikoalopex.sableclevislib.core.NativeConstraints;
 import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
 import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintHandle;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -258,6 +263,39 @@ public final class Consumer {
     /** Look up the original in its own dimension, even after reopening the level. */
     public static void removeDoor(ServerLevel level, UUID id) {
         Clevis.in(level).find(PORTABLE, id).ifPresent(JointRef::remove);
+    }
+
+    /** Each list position is a stable blueprint index. Keep the same order when placing. */
+    public record Plot(UUID body, BlockPos origin) {}
+
+    /** Save this compound alongside the host's list of source plots. */
+    public static CompoundTag captureLinks(ServerLevel level, List<Plot> source) {
+        var frames = new ArrayList<BlueprintFrames>(source.size());
+        for (int i = 0; i < source.size(); i++) {
+            var plot = source.get(i);
+            frames.add(BlueprintFrames.relative(i, plot.body(), plot.origin()));
+        }
+        var data = new CompoundTag();
+        var result = BlueprintJoints.capture(level, frames, data);
+        if (result.limitExceeded()) throw new IllegalArgumentException("Split the blueprint");
+        return data;
+    }
+
+    /**
+     * Supply only plots newly created by this placement. Remove returned groups on host rollback.
+     */
+    public static List<JointGroup> restoreLinks(
+            ServerLevel level, CompoundTag data, List<Plot> source, List<Plot> placed) {
+        return BlueprintJoints.restore(
+                level,
+                data,
+                (index, original) -> {
+                    if (!source.get(index).body().equals(original))
+                        throw new IllegalArgumentException("Source plot mismatch");
+                    var plot = placed.get(index);
+                    return new BlueprintFrames(index, plot.body(), plot.origin());
+                },
+                ignored -> UUID.randomUUID());
     }
 
     /** Alternative raw implementation. Supply aligned, local frames in this level. */

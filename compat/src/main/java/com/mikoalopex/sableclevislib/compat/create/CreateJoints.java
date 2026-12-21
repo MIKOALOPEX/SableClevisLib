@@ -15,7 +15,6 @@ import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.UUID;
 
 /** Associates a server snapshot with the temporary body IDs assigned by Sable during export. */
@@ -85,7 +84,6 @@ public final class CreateJoints {
                 || context.getType() != SubLevelSchematicSerializationContext.Type.PLACE) return;
         var frames = data.getList("bodies", Tag.TAG_COMPOUND);
         if (frames.size() > MAX_BODIES) return;
-        var replacements = new HashMap<UUID, UUID>();
         BlueprintJoints.place(
                 level,
                 data,
@@ -98,6 +96,6 @@ public final class CreateJoints {
                     return new BlueprintFrames(
                             index, mapping.newUUID(), mapping.transform().apply(BlockPos.ZERO));
                 },
-                id -> replacements.computeIfAbsent(id, key -> UUID.randomUUID()));
+                ignored -> UUID.randomUUID());
     }
 }

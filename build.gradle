@@ -42,7 +42,8 @@ tasks.named('javadoc', Javadoc) {
                 include '**/sableclevislib/api/**', '**/sableclevislib/core/**'
             },
             sourceSets.compat.allJava.matching {
-                include '**/compat/BlueprintOwners.java', '**/compat/package-info.java'
+                include '**/compat/BlueprintOwners.java', '**/compat/package-info.java',
+                        '**/compat/common/*.java'
             }))
     classpath = sourceSets.main.output + sourceSets.main.compileClasspath
     options.locale = 'en'
@@ -103,7 +104,10 @@ repositories {
     }
     exclusiveContent {
         forRepository { maven { url = 'https://api.modrinth.com/maven' } }
-        filter { includeModule 'maven.modrinth', 'hNGBYvQN' }
+        filter {
+            includeModule 'maven.modrinth', 'hNGBYvQN'
+            includeModule 'maven.modrinth', '5fUBLqeW'
+        }
     }
     exclusiveContent {
         forRepository { mavenCentral() }
@@ -132,6 +136,12 @@ dependencies {
         compatCompileOnly files(providers.gradleProperty('photomancyJar').get())
     } else {
         compatCompileOnly('maven.modrinth:hNGBYvQN:hwxjOCxE') { transitive = false }
+    }
+    // Toolgun supplies its own classes at runtime.
+    if (providers.gradleProperty('toolgunJar').isPresent()) {
+        compatCompileOnly files(providers.gradleProperty('toolgunJar').get())
+    } else {
+        compatCompileOnly('maven.modrinth:5fUBLqeW:UVJ8nuiR') { transitive = false }
     }
     jarJar project(':clevisprobe')
 

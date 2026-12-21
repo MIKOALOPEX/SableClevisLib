@@ -26,7 +26,9 @@ SableClevisLib/
 │  ├─ BlueprintOwners.java         Owners that opt into blueprint copying
 │  ├─ common/                      Endpoint filtering, anchor conversion and group restore
 │  ├─ photomancy/                  Photomancy save and placement events
-│  └─ create/                      Create schematics and Schematicannon
+│  ├─ create/                      Create schematics and Schematicannon
+│  ├─ toolgun/                     Native vehicle archives, selection and container checks
+│  └─ AdapterGate.java             Optional mixin version checks
 │     ├─ mixin/                    Quill selection, export, read, Creative placement and printing
 │     ├─ PrinterData.java          Extra data for one placement or cannon initialization
 │     ├─ QuillNetwork.java         Constraint snapshots for local schematic saves
@@ -69,10 +71,10 @@ The main JAR contains three parts.
 | Component | Packaging | When it runs |
 |---|---|---|
 | Library `sableclevislib` | Main JAR | With compatible versions of Minecraft, NeoForge and Sable |
-| Blueprint support `compat` | Separate source set with classes packaged directly in the main JAR | Checks Sable Photomancy and Create independently and loads each applicable adapter |
+| Blueprint support `compat` | Separate source set with classes packaged directly in the main JAR | Checks Sable Photomancy, Create and Toolgun independently and loads each applicable adapter |
 | Configuration wand `sableclevistest` | Tool JAR nested under `META-INF/jarjar/` in the main JAR | With LDLib2 2.2.23 or later and tools enabled, which is the default |
 
-Sable is a required external dependency. Install LDLib2, Create, Sable Photomancy and Synaxis as needed. Synaxis and Clevis can share a Photomancy blueprint. Each mod saves and restores its own records. The Clevis adapters ship with the library.
+Sable is a required external dependency. Install LDLib2, Create, Toolgun, Sable Photomancy and Synaxis as needed. Synaxis and Clevis can share a Photomancy blueprint. Each mod saves and restores its own records. The Clevis adapters ship with the library.
 
 The game reads the nested tool's metadata at startup. If LDLib2 is missing or too old, or tools are disabled, the tool skips item, command and recurring event registration. Its store stays closed. The blueprint adapters check their own dependencies independently of the wand interface.
 
@@ -82,17 +84,29 @@ The game reads the nested tool's metadata at startup. If LDLib2 is missing or to
 
 **Sable Photomancy.** The `compat/photomancy` adapter handles save and placement events. Synaxis has its own event handlers. Clevis leaves Synaxis records untouched.
 
-**Create.** The `compat/create` adapter handles the Schematic and Quill, files used by the Schematic Table, Creative placement and Schematicannon printing. At startup, `CreateGate` decides whether to apply the mixins. `Integrations` uses the same version checks to register snapshot requests.
+**Create.** The `compat/create` adapter handles the Schematic and Quill, files used by the Schematic Table, Creative placement and Schematicannon printing. At startup, `AdapterGate` decides whether to apply the mixins. `Integrations` uses the same version checks to register snapshot requests.
 
 The [mixin configuration](../../compat/src/main/resources/sableclevislib.create.mixins.json) targets five Create classes. The client requests a server snapshot through the Schematic and Quill. Export writes the constraints in a separate section. Import reuses the file Create already opened. Creative placement and the cannon restore constraints after creating the bodies. Clevis leaves the general printer, Sable and vanilla structure templates unmodified.
 
-Both tools keep their original structure data. Clevis adds no placeholder blocks or entities to the block list. Reading the structure requires no Clevis Java types. Without the library, the original tool still handles the structure and ignores the extra constraints. Printing physical bodies with the cannon and resuming that part of a print require Clevis.
+**Toolgun.** [Five mixins](../../compat/src/main/resources/sableclevislib.toolgun.mixins.json) apply only to Toolgun 0.3.9 and 0.4.0. Other versions and installations without Toolgun skip this adapter.
+
+| Host class | Integration |
+| --- | --- |
+| `NativeBlueprintCaptureService` | Scope the traversal and append an optional Clevis section before native compression. |
+| `ConnectedSubLevelCollector` | Feed loaded neighbors into the existing queue during capture only. Deletion keeps its original scope. |
+| `ContainerCaptureService` | Use the same selection at reservation and at the host's existing rechecks. |
+| `PortableStructureContainerItem` | Verify the prepared item before removal and require complete submission during release. |
+| `NativeBlueprintPlacementService` | Map saved plots to newly placed bodies while native rollback is still available. The portable printer uses this same path. |
+
+The adapter uses endpoint lookups and adds no background scan, client packets or chunk tickets. Toolgun retains control of block data, inventory, receipts and body rollback. The checks cover submission. They cannot guarantee later physics activation or recovery from a process crash.
+
+Each tool keeps its original structure data. Clevis adds no placeholder blocks or entities to the block list. Reading the structure requires no Clevis Java types. Without the library, the original tool still handles the structure and ignores the extra constraints. Printing physical bodies with the cannon and resuming that part of a print require Clevis.
 
 ## Choosing an API
 
 - For **native constraints**, use [NativeConstraints](../../src/main/java/com/mikoalopex/sableclevislib/core/NativeConstraints.java) to submit directly to Sable. Core manages the handles and physics steps independently of the tool and adapters.
 - For **composite constraints**, use [Clevis](../../src/main/java/com/mikoalopex/sableclevislib/api/Clevis.java). [JointSnapshot](../../src/main/java/com/mikoalopex/sableclevislib/api/JointSnapshot.java) captures and restores groups, including current rope lengths and independent collision exclusion batches. The library maintains the runtime implementations in `internal`.
-- For **blueprint copying**, [compat](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) handles save and placement. Create and Photomancy types stay inside their respective adapters. Shared code depends on neither. The wand participates by default. Other mods can register their persistent constraints with `BlueprintOwners.register(owner)`.
+- For **blueprint copying**, [compat](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) handles save and placement. Create, Toolgun and Photomancy types stay inside their respective adapters. The shared API works independently of all three. The wand participates by default. Other mods can register their persistent constraints with `BlueprintOwners.register(owner)`.
 - For **tool permissions**, see [clevisprobe](../../clevisprobe/). Other mods can use the library directly and define their own player permissions.
 
 ## Building and running from source
@@ -110,7 +124,7 @@ Use JDK 21 and the Gradle Wrapper in the repository. Run the following commands 
 
 See [gradle.properties](../../gradle.properties), the [root build script](../../build.gradle) and the [tool build script](../../clevisprobe/build.gradle) for versions and repositories. Compile-time Sable and LDLib2 versions can be newer than the minimum runtime versions. The minimum determines eligibility to load. Future releases can still change their APIs.
 
-- **Compile dependencies.** The adapters also compile against Create, Ponder and Photomancy. Gradle resolves dependencies from the declared repositories by default. To supply your own Photomancy JAR, pass `-PphotomancyJar=<path>`. These third-party mods remain external to the distribution.
+- **Compile dependencies.** The adapters also compile against Create, Ponder, Photomancy and Toolgun. Gradle resolves dependencies from the declared repositories by default. To supply your own JARs, pass `-PphotomancyJar=<path>` or `-PtoolgunJar=<path>` as needed. These third-party mods remain external to the distribution.
 - **Development runs.** Both tasks load the library, adapters and tool from their source sets and include Sable and LDLib2. Avoid installing duplicate copies of the library or tool. To work on a blueprint integration, install that mod and its dependencies in the corresponding run directory's `mods/` folder.
 - **Consumer verification.** The [standalone example](../../examples/consumer/README.md) compiles against the packaged JAR and external compile dependencies. It registers no game content and stays out of the main JAR.
 - **Documentation.** The Javadoc for the matching release defines public signatures, units, argument constraints and exceptions. The build checks Javadoc structure and references. See the [API guide](API.md) for recipes and the [player guide](PLAYER_GUIDE.md) for in-game steps and troubleshooting.

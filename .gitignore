@@ -35,6 +35,7 @@
 !/compat/src/main/java/**/*.java
 !/compat/src/main/resources/
 !/compat/src/main/resources/sableclevislib.create.mixins.json
+!/compat/src/main/resources/sableclevislib.toolgun.mixins.json
 !/compat/src/main/resources/assets/
 !/compat/src/main/resources/assets/sableclevislib/
 !/compat/src/main/resources/assets/sableclevislib/lang/

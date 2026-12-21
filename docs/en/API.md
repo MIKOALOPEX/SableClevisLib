@@ -36,7 +36,7 @@ The library leaves identity and permission checks to the caller. Use your own na
 
 Use the `Joints` factories to build immutable `Joint` declarations. Each declaration contains a kind, two anchors, `JointMotion` and `JointOptions`. Motion covers locks, limits, drives, guides and angle groups. Options cover collisions, load policy, rope settings and mounting data. Reuse the unchanged part when editing the other. To replace several settings atomically, build a complete declaration and submit it once. The constructor checks that the kind, anchors and both sets of options work together.
 
-Javadoc covers the public types and protected extension methods in `core`, `api`, `api.geometry` and `api.motion`, plus `compat.BlueprintOwners`. The library manages solvers, bindings and controllers under `internal`. Commands, networking, permissions and the interface belong to the tool implementation.
+Javadoc covers the public types and protected extension methods in `core`, `api`, `api.geometry` and `api.motion`, plus `compat.BlueprintOwners` and the blueprint interfaces in `compat.common`. The library manages solvers, bindings and controllers under `internal`. Commands, networking, permissions and the interface belong to the tool implementation.
 
 ## Lifecycle
 
@@ -63,6 +63,7 @@ The service can requeue entries when endpoints load or the native scene changes.
 | Rotate while moving along a track | [Angle groups on paths](#angle-groups-on-paths) | `rotatingCarriage` |
 | Find and edit existing constraints | [Creating and tracking](#creating-and-tracking), [Queries and bulk operations](#queries-and-bulk-operations) | `attach`, `watch`, `adjust`, `remove` |
 | Copy constraints with a blueprint | [Blueprint integration](#blueprint-integration) | `registerDoors`, `openDoors`, `door`, `removeDoor` |
+| Integrate another blueprint provider | [Provider API](#adding-a-blueprint-provider) | `captureLinks`, `restoreLinks` |
 | Submit a native constraint to Sable | [Physics steps and performance](#physics-steps-and-performance) | `raw`, `adjustRaw`, `removeRaw` |
 
 ## Creating and tracking
@@ -385,16 +386,26 @@ See the [README](../../README.md) for minimum dependencies and optional integrat
 
 ### Blueprint integration
 
-The [compatibility layer](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) compiles separately. Both adapters can load independently. They share anchor conversion, selection filtering and group restoration.
+The [compatibility layer](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) compiles separately. Each adapter loads independently. They share anchor conversion, selection filtering and group restoration.
 
 - Sable Photomancy 1.0.1 and later expose blueprint events. Synaxis uses the same events to manage its own data.
 - Create 6.0.10 and later use the dedicated Create adapter for the Schematic and Quill, Creative placement and Schematicannon printing. Its mixins apply only when compatible Create classes are available. Photomancy and Synaxis are optional. Other mods handle their own data in Create schematics.
+- Toolgun 0.3.9 and 0.4.0 use the native `.excraft` archive at 100% scale. The portable printer and vehicle containers share its placement path. This adapter requires neither Photomancy nor Synaxis.
 
 The wand participates when enabled. Third-party mods opt in explicitly. If your constraints can be copied without extra block data or the original IDs, call `com.mikoalopex.sableclevislib.compat.BlueprintOwners.register(owner)` during initialization. Before saving and before placing, call `persist(owner, name)` in the corresponding source and destination levels. Eligible records must be persistent, active, keyed by UUID and attached at both ends to selected bodies. Ground connections, links across the selection boundary, temporary attractions and unfinished assemblies are skipped.
 
-Copying preserves the original picks, solver anchors, movement and rotation frames, current paid-out rope length and target length. On placement, the blueprint session allocates new UUIDs for constraints and independent exclusion batches. Once bodies exist, the adapter creates groups by owner and skips records with missing bodies. Work runs during export, placement and printing without a continuous world scan.
+Copying preserves the original picks, solver anchors, movement and rotation frames, current paid-out rope length and target length. On placement, the blueprint session allocates new UUIDs for constraints and independent exclusion batches. Ordinary copies skip records with missing bodies. Vehicle containers require complete restoration of the archived records at submission. Work runs during capture, placement and printing without a continuous world scan.
 
 A blueprint can carry up to 1024 Clevis records. Each request is limited to 1 MiB and the total to 4 MiB. Exceeding any export limit logs a warning on the server and omits the entire set of Clevis data. Save large structures in smaller groups.
+
+### Adding a blueprint provider
+
+`compat.common.BlueprintFrames` and `compat.common.BlueprintJoints` are public. See `captureLinks` and `restoreLinks` in [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java). Run on the level's server thread outside physics callbacks.
+
+1. Assign each selected plot a unique index. Pass `BlueprintFrames.relative(index, sourceId, sourceOrigin)` for each plot. The origin is the block the host treats as local zero in plot storage. The host handles body rotation.
+2. Call `BlueprintJoints.capture(level, frames, data)` with a dedicated compound. Store it alongside your source mapping. Check `SaveResult.saved()` and `limitExceeded()`. An empty result can also mean every record was filtered out. Before moving originals, independently verify that the final archive contains every required key. For ordinary copies, `save` discards the result.
+3. On placement, resolve each index **and original UUID** against the host's mapping for this copy. Return `new BlueprintFrames(index, newBodyId, newOrigin)`. Only accept newly created bodies. Supply a fresh UUID for each distinct source ID. Clevis calls the allocator once per ID and reuses the result for shared batches within that placement.
+4. For ordinary copies, `place` resolves mappings immediately and queues group creation. Invalid or unavailable entries can be skipped. For a move, call `restore` while the host can still roll back. It validates and submits synchronously, removing earlier groups if submission fails. On failure, undo the host placement and retain the archive. If the host cancels later, remove the returned groups. Physics activation follows at the next level flush.
 
 ### Create export and printing limits
 

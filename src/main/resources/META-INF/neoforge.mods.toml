@@ -28,3 +28,6 @@ side="BOTH"
 
 [[mixins]]
 config="sableclevislib.create.mixins.json"
+
+[[mixins]]
+config="sableclevislib.toolgun.mixins.json"

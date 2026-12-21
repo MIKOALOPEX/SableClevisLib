@@ -3,6 +3,7 @@ package com.mikoalopex.sableclevislib.compat.common;
 import com.google.gson.Gson;
 import com.google.gson.stream.JsonReader;
 import com.mikoalopex.sableclevislib.api.Clevis;
+import com.mikoalopex.sableclevislib.api.JointGroup;
 import com.mikoalopex.sableclevislib.api.JointSnapshot;
 import com.mikoalopex.sableclevislib.compat.BlueprintOwners;
 import com.mikoalopex.sableclevislib.core.ConstraintSet.Phase;
@@ -20,13 +21,33 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 
 /** Filters and restores persistent body pairs independently of the schematic provider. */
 public final class BlueprintJoints {
+    /**
+     * Capture outcome. A refused capture leaves the output empty. A successful empty selection has
+     * a count of zero and does not exceed the budget.
+     *
+     * @param saved number of records written
+     * @param limitExceeded true if any size or count limit prevented export
+     */
+    public record SaveResult(int saved, boolean limitExceeded) {}
+
+    /** Resolves only bodies created by the current placement operation. */
     @FunctionalInterface
     public interface Destination {
+        /**
+         * Resolves a saved body to its new plot.
+         *
+         * @param id body index assigned at capture
+         * @param source original body UUID to verify against the host mapping
+         * @return destination body and translation into its plot, in blocks
+         * @throws IllegalArgumentException if the mapping is missing or inconsistent
+         */
         BlueprintFrames resolve(int id, UUID source);
     }
 
@@ -41,13 +62,43 @@ public final class BlueprintJoints {
         return BlueprintOwners.registered(owner) && JointSnapshot.hasStore(service, owner);
     }
 
+    /**
+     * Writes a best-effort copy. Use {@link #capture} before destructive operations.
+     *
+     * @param level source level on its server thread
+     * @param selection frames with distinct bodies and indices
+     * @param data dedicated output compound, whose entries will be replaced
+     * @throws IllegalArgumentException if the selection contains duplicate frames
+     * @throws IllegalStateException if the service is unavailable or access is off-thread
+     */
     public static void save(
             ServerLevel level, Collection<BlueprintFrames> selection, CompoundTag data) {
+        capture(level, selection, data);
+    }
+
+    /**
+     * Captures active UUID-keyed joints between selected bodies for registered owners with open
+     * stores. Ground links and temporary requests are excluded. Limits are 1024 records, 1 MiB per
+     * request and 4 MiB in total. A budget failure never writes a partial list.
+     *
+     * @param level source level on its server thread outside physics callbacks
+     * @param selection frames with distinct bodies and indices
+     * @param data dedicated output compound, whose entries will be replaced
+     * @return written count and overflow status
+     * @throws IllegalArgumentException if the selection contains duplicate frames
+     * @throws IllegalStateException if the service is unavailable or access is off-thread
+     */
+    public static SaveResult capture(
+            ServerLevel level, Collection<BlueprintFrames> selection, CompoundTag data) {
         data.remove("entries");
-        if (selection.size() < 2) return;
+        if (selection.size() < 2) return new SaveResult(0, false);
         var service = Clevis.in(level);
         var frames = new HashMap<UUID, BlueprintFrames>();
-        for (var frame : selection) frames.put(frame.body(), frame);
+        var indices = new HashSet<Integer>();
+        for (var frame : selection) {
+            if (!indices.add(frame.blueprintId()) || frames.put(frame.body(), frame) != null)
+                throw new IllegalArgumentException("Duplicate blueprint frame");
+        }
         var entries = new ListTag();
         int bytes = 0;
         for (var frame : selection) {
@@ -76,7 +127,7 @@ public final class BlueprintJoints {
                     LogUtils.getLogger()
                             .warn(
                                     "Clevis blueprint exceeds the joint budget. No Clevis joints were exported.");
-                    return;
+                    return new SaveResult(0, true);
                 }
                 var tag = new CompoundTag();
                 tag.putString("owner", ref.key().owner().toString());
@@ -88,26 +139,88 @@ public final class BlueprintJoints {
             }
         }
         if (!entries.isEmpty()) data.put("entries", entries);
+        return new SaveResult(entries.size(), false);
     }
 
+    /**
+     * Queues best-effort restoration after the host finishes placement. Invalid or unavailable
+     * records are skipped. Use {@link #restore} when the host can roll back a failed submission.
+     *
+     * @param level destination level on its server thread
+     * @param data captured compound
+     * @param destination mapping limited to the newly placed bodies
+     * @param allocate supplies a fresh UUID once per distinct joint or batch ID in this copy
+     * @throws IllegalStateException if service access is off-thread or the level is closed
+     */
     public static void place(
             ServerLevel level,
             CompoundTag data,
             Destination destination,
             UnaryOperator<UUID> allocate) {
-        var entries = data.getList("entries", Tag.TAG_COMPOUND);
-        if (entries.isEmpty() || entries.size() > MAX_RECORDS) return;
-        var service = Clevis.in(level);
+        var placement = read(level, data, destination, allocate, false);
+        var server = level.getServer();
+        if (!placement.isEmpty())
+            server.tell(new TickTask(server.getTickCount(), () -> placement.restore(level, false)));
+    }
+
+    /**
+     * Validates all entries and submits groups synchronously, rolling back earlier submissions on
+     * error. Native activation still occurs at the level flush. Keep the returned handles if the
+     * host may roll back after submission.
+     *
+     * @param level destination level on its server thread outside physics callbacks
+     * @param data captured compound, empty for a copy without joints
+     * @param destination mapping limited to the newly placed bodies
+     * @param allocate supplies a fresh UUID once per distinct joint or batch ID in this copy
+     * @return immutable list of submitted groups, one per owner
+     * @throws IllegalArgumentException for invalid records, remappings or size limits
+     * @throws IllegalStateException for missing owners, bodies, unavailable service or invalid
+     *     timing
+     */
+    public static List<JointGroup> restore(
+            ServerLevel level,
+            CompoundTag data,
+            Destination destination,
+            UnaryOperator<UUID> allocate) {
+        return read(level, data, destination, allocate, true).restore(level, true);
+    }
+
+    private static JointPlacement read(
+            ServerLevel level,
+            CompoundTag data,
+            Destination destination,
+            UnaryOperator<UUID> allocate,
+            boolean strict) {
         var placement = new JointPlacement();
+        if (data.isEmpty()) return placement;
+        var entries = data.getList("entries", Tag.TAG_COMPOUND);
+        if (entries.isEmpty() || entries.size() > MAX_RECORDS) {
+            if (strict) throw new IllegalArgumentException("Invalid blueprint joint list");
+            return placement;
+        }
+        var service = Clevis.in(level);
+        var identities = copyIdentities(allocate);
         int bytes = 0;
         int rejected = 0;
         for (int i = 0; i < entries.size(); i++) {
             var tag = entries.getCompound(i);
-            var owner = ResourceLocation.tryParse(tag.getString("owner"));
-            if (owner == null || !enabled(service, owner)) continue;
             var payload = tag.getByteArray("request");
+            if (payload.length > MAX_BYTES - bytes) {
+                if (strict) throw new IllegalArgumentException("Blueprint joint budget exceeded");
+                return new JointPlacement();
+            }
             bytes += payload.length;
-            if (bytes > MAX_BYTES) return;
+            var owner = ResourceLocation.tryParse(tag.getString("owner"));
+            if (owner == null) {
+                if (strict) throw new IllegalArgumentException("Invalid joint owner at index " + i);
+                rejected++;
+                continue;
+            }
+            if (!enabled(service, owner)) {
+                if (strict)
+                    throw new IllegalStateException("Blueprint joint owner unavailable: " + owner);
+                continue;
+            }
             try {
                 if (payload.length == 0
                         || payload.length > MAX_RECORD_BYTES
@@ -121,22 +234,37 @@ public final class BlueprintJoints {
                 placement.add(
                         level,
                         destination,
-                        allocate,
+                        identities,
                         owner,
                         tag.getUUID("id"),
                         tag.getInt("a"),
                         tag.getInt("b"),
                         snapshot);
             } catch (IOException | RuntimeException invalid) {
+                if (strict)
+                    throw new IllegalArgumentException("Invalid joint at index " + i, invalid);
                 rejected++;
             }
         }
         if (rejected > 0)
             LogUtils.getLogger().warn("Skipped {} invalid Clevis blueprint entries", rejected);
-        // The host can still discard empty plots or roll back the placement after this callback.
-        var server = level.getServer();
-        if (!placement.isEmpty())
-            server.tell(new TickTask(server.getTickCount(), () -> placement.restore(level)));
+        return placement;
+    }
+
+    // Keep shared batches intact within one placement, even with a stateless UUID supplier.
+    private static UnaryOperator<UUID> copyIdentities(UnaryOperator<UUID> allocate) {
+        var copies = new HashMap<UUID, UUID>();
+        var assigned = new HashSet<UUID>();
+        return source ->
+                copies.computeIfAbsent(
+                        source,
+                        original -> {
+                            var copy = allocate.apply(original);
+                            if (copy == null || copy.equals(original) || !assigned.add(copy))
+                                throw new IllegalArgumentException(
+                                        "Expected a fresh blueprint UUID");
+                            return copy;
+                        });
     }
 
     // Limit recursive records before deserialization, including deeply nested rotation bands.

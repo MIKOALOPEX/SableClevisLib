@@ -1,4 +1,5 @@
 {
+  "sableclevislib.toolgun.scaled": "缩放放置已跳过 Clevis 约束。按原比例（100%）放置可恢复约束。",
   "sableclevislib.create.no_snapshot": "未收到服务器的约束数据。本地蓝图将只保存结构，请稍后重新选区保存。",
   "sableclevislib.create.too_many_bodies": "选区超过 %s 个物理体，蓝图将不含 Clevis 约束。请分开保存。"
 }

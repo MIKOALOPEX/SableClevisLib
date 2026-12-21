@@ -2,7 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.mikoalopex.sableclevislib.compat.create.mixin",
-  "plugin": "com.mikoalopex.sableclevislib.compat.create.CreateGate",
+  "plugin": "com.mikoalopex.sableclevislib.compat.AdapterGate",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "ExportMixin",

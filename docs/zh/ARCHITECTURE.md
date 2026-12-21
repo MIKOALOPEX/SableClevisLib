@@ -26,7 +26,9 @@ SableClevisLib/
 │  ├─ BlueprintOwners.java         允许参与蓝图复制的所有者
 │  ├─ common/                     双端筛选、挂点换算和成组恢复
 │  ├─ photomancy/                 Photomancy 保存与放置事件
-│  └─ create/                     Create 蓝图与蓝图大炮
+│  ├─ create/                     Create 蓝图与蓝图大炮
+│  ├─ toolgun/                    载具蓝图、选区与容器检查
+│  └─ AdapterGate.java            可选 Mixin 的版本检查
 │     ├─ mixin/                   蓝图与笔、导出、读取、创造放置和大炮
 │     ├─ PrinterData.java         仅在本次放置或大炮初始化期间读取附加数据
 │     ├─ QuillNetwork.java        本地保存时取得所选物体的约束
@@ -69,10 +71,10 @@ Core 不引用动作组合、界面或蓝图模组。配置棒的通用代码与
 | 内容 | 打包位置 | 启用条件 |
 |---|---|---|
 | 主库 `sableclevislib` | 主 JAR | 安装符合要求的 Minecraft、NeoForge 和 Sable |
-| 蓝图兼容层 `compat` | 独立源码集编译，类文件直接放入主 JAR | 分别检测 Sable Photomancy 和 Create，按需加载对应适配器 |
+| 蓝图兼容层 `compat` | 独立源码集编译，类文件直接放入主 JAR | 分别检测 Sable Photomancy、Create 和 Toolgun，按需加载对应适配器 |
 | 配置棒 `sableclevistest` | 主 JAR 的 `META-INF/jarjar/` 下内嵌工具 JAR | LDLib2 2.2.23 或更高版本且工具开关开启，默认开启 |
 
-Sable 是必需的外部依赖。LDLib2、Create、Sable Photomancy 和 Synaxis 由玩家按需安装。Synaxis 可以与本库共用同一份 Photomancy 蓝图，双方分别保存和恢复自己的记录。安装本库的蓝图适配器无需额外下载文件。
+Sable 是必需的外部依赖。LDLib2、Create、Toolgun、Sable Photomancy 和 Synaxis 由玩家按需安装。Synaxis 可以与本库共用同一份 Photomancy 蓝图，双方分别保存和恢复自己的记录。安装本库的蓝图适配器无需额外下载文件。
 
 游戏启动时会读取内嵌工具的模组信息。缺少合适的 LDLib2 或关闭工具开关时，工具不注册物品、命令和持续更新的事件处理器。工具的持久记录也不会自动打开。蓝图适配器独立检测各自的依赖，不依赖配置棒界面。
 
@@ -82,17 +84,29 @@ Sable 是必需的外部依赖。LDLib2、Create、Sable Photomancy 和 Synaxis 
 
 **Sable Photomancy**　`compat/photomancy` 接收保存和放置事件。Synaxis 使用自己的事件处理代码，Clevis 不解释或改写它的记录。
 
-**Create**　`compat/create` 负责蓝图与笔、蓝图台相关文件、创造放置和蓝图大炮。启动时由 `CreateGate` 判断是否应用注入，`Integrations` 在相同版本条件下注册快照请求。
+**Create**　`compat/create` 负责蓝图与笔、蓝图台相关文件、创造放置和蓝图大炮。启动时由 `AdapterGate` 判断是否应用注入，`Integrations` 在相同版本条件下注册快照请求。
 
 [Mixin 配置](../../compat/src/main/resources/sableclevislib.create.mixins.json)只针对 Create 的五个类。客户端通过蓝图与笔取得服务端的约束快照，导出时写入单独的附加数据，读取时复用 Create 已经打开的文件。创造放置和大炮分别在物理体创建后恢复约束。通用打印器、Sable 和原版结构模板均无需本库注入。
 
-两种蓝图都使用各自原有的结构数据。Clevis 约束不向方块列表添加占位方块或实体，读取时无需加载 Clevis 的 Java 类型。没有安装本库时，结构仍由原蓝图工具处理，附加约束不会生效。大炮打印物理体和断点续建依赖本库。
+**Toolgun**　[五个 Mixin](../../compat/src/main/resources/sableclevislib.toolgun.mixins.json) 仅对 Toolgun 0.3.9 和 0.4.0 生效。未安装或版本不匹配时跳过该适配器。
+
+| 目标类 | 接入点 |
+| --- | --- |
+| `NativeBlueprintCaptureService` | 限定收集范围，原生压缩前写入独立的 Clevis 数据。 |
+| `ConnectedSubLevelCollector` | 仅在收集时将已加载的相邻物体加入原队列。删除操作沿用原范围。 |
+| `ContainerCaptureService` | 开始收纳和原有的定期复核使用相同选区。 |
+| `PortableStructureContainerItem` | 移除原件前校验准备写入的物品，放出时要求完整提交。 |
+| `NativeBlueprintPlacementService` | 在仍可原生回滚时将原物体映射到本次新建的物体。便携打印机复用这个入口。 |
+
+适配器按端点查找连接，不增加后台扫描、客户端数据包或区块加载票。方块数据、物品操作、收纳凭据和物体回滚仍由 Toolgun 管理。检查覆盖到约束提交，无法保证后续物理激活或进程崩溃后的恢复。
+
+各工具沿用原有的结构数据。Clevis 约束不向方块列表添加占位方块或实体，读取时无需加载 Clevis 的 Java 类型。没有安装本库时，结构仍由原蓝图工具处理，附加约束不会生效。大炮打印物理体和断点续建依赖本库。
 
 ## 开发者接入边界
 
 - **原生约束**通过 [NativeConstraints](../../src/main/java/com/mikoalopex/sableclevislib/core/NativeConstraints.java) 提交给 Sable。Core 负责管理句柄和物理步，不依赖配置棒或兼容层。
 - **组合约束**通过 [Clevis](../../src/main/java/com/mikoalopex/sableclevislib/api/Clevis.java) 创建和管理。[JointSnapshot](../../src/main/java/com/mikoalopex/sableclevislib/api/JointSnapshot.java) 提供通用快照与成组恢复，包含当前绳长和独立禁碰批次。`internal` 中的运行实现由库维护。
-- **蓝图复制**由 [compat](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) 处理保存和放置。Create 和 Photomancy 各自的类型只在对应适配器中使用。公共部分不引用两者。配置棒默认参与，第三方模组可通过 `BlueprintOwners.register(owner)` 登记自己的持久约束。
+- **蓝图复制**由 [compat](../../compat/src/main/java/com/mikoalopex/sableclevislib/compat/) 处理保存和放置。Create、Toolgun 和 Photomancy 的类型只在各自适配器中使用。公共接口不依赖这些模组。配置棒默认参与，第三方模组可通过 `BlueprintOwners.register(owner)` 登记自己的持久约束。
 - **工具权限**由 [clevisprobe](../../clevisprobe/) 管理。其他模组可以直接使用库 API，并自行决定玩家权限。
 
 ## 构建与开发运行
@@ -110,7 +124,7 @@ Sable 是必需的外部依赖。LDLib2、Create、Sable Photomancy 和 Synaxis 
 
 依赖版本和仓库见 [gradle.properties](../../gradle.properties)、[主构建脚本](../../build.gradle)和[工具构建脚本](../../clevisprobe/build.gradle)。编译时的 Sable 与 LDLib2 版本可以高于最低运行要求。运行门槛只决定是否加载，不能保证未来版本的接口保持不变。
 
-- **编译**　兼容层额外使用 Create、Ponder 和 Photomancy。Gradle 默认从声明的仓库解析依赖。已有 Photomancy JAR 时可传入 `-PphotomancyJar=<文件路径>` 覆盖该依赖。这些第三方模组不打入发布包。
+- **编译**　兼容层额外使用 Create、Ponder、Photomancy 和 Toolgun。Gradle 默认从声明的仓库解析依赖。使用自备 JAR 时可通过 `-PphotomancyJar=<文件路径>` 或 `-PtoolgunJar=<文件路径>` 覆盖对应依赖。这些第三方模组不打入发布包。
 - **运行**　两个开发任务从源码集加载库、兼容层和工具，并引入 Sable 和 LDLib2。不要向开发目录重复安装本库或内嵌工具。要调试某种蓝图，请在对应运行目录的 `mods/` 下安装该蓝图模组和它所需的其他依赖。
 - **验证调用方**　[独立示例](../../examples/consumer/README.md)只引用成品 JAR 和外部编译依赖。它不注册游戏内容，也不会被打入主包。
 - **维护文档**　公开签名、单位、参数限制和异常以同一版本的 Javadoc 为准。构建会检查 Javadoc 结构与引用。任务示例放在 [API 指南](API.md)，游戏内步骤与故障排查放在[玩家指南](PLAYER_GUIDE.md)。

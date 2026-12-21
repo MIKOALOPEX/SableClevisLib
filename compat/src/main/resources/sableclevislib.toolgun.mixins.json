@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.mikoalopex.sableclevislib.compat.toolgun.mixin",
+  "plugin": "com.mikoalopex.sableclevislib.compat.AdapterGate",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "CaptureMixin",
+    "ContainerSelectionMixin",
+    "ConnectionsMixin",
+    "PlacementMixin",
+    "ContainerMixin"
+  ],
+  "injectors": {"defaultRequire": 1}
+}
