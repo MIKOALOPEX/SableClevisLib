@@ -27,3 +27,7 @@ To call the Java API, compile against the main JAR and Sable. Attach the matchin
 English · [Player guide](docs/en/PLAYER_GUIDE.md) · [API guide](docs/en/API.md) · [Architecture and build](docs/en/ARCHITECTURE.md) · [Consumer.java](examples/consumer/src/main/java/example/clevis/Consumer.java)
 
 简体中文 · [玩家指南](docs/zh/PLAYER_GUIDE.md) · [API 指南](docs/zh/API.md) · [源码与构建](docs/zh/ARCHITECTURE.md)
+
+## AI Disclosure
+
+AI tools contribute to parts of the development process. But **not entirely AI-developed**; human development, review, and testing remain part of the project.
