@@ -8,11 +8,13 @@ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 
@@ -113,6 +115,7 @@ public final class Clevis extends ConstraintSet<Clevis.Key, JointRef> {
             long updates,
             long tickNanos) {}
 
+    final Set<JointGroup> coordinated = new HashSet<>();
     final JointArchives archives = new JointArchives();
     final JointScheduler scheduler;
     final Counters counters = new Counters();
@@ -180,6 +183,8 @@ public final class Clevis extends ConstraintSet<Clevis.Key, JointRef> {
      */
     @Override
     protected void onClose() {
+        for (var group : List.copyOf(coordinated)) group.abandon();
+        coordinated.clear();
         scheduler.clear();
         archives.clear();
     }

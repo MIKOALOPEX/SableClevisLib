@@ -1,6 +1,7 @@
 package com.mikoalopex.sableclevislib.compat.create;
 
 import com.mikoalopex.sableclevislib.compat.common.BlueprintFrames;
+import com.mikoalopex.sableclevislib.compat.common.BlueprintHooks.SkipReason;
 import com.mikoalopex.sableclevislib.compat.common.BlueprintJoints;
 
 import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
@@ -27,7 +28,7 @@ public final class CreateJoints {
     public static CompoundTag capture(ServerLevel level, Collection<UUID> bodies) {
         var result = new CompoundTag();
         var container = SubLevelContainer.getContainer(level);
-        if (container == null || bodies.size() < 2 || bodies.size() > MAX_BODIES) return result;
+        if (container == null || bodies.isEmpty() || bodies.size() > MAX_BODIES) return result;
         var frames = new ArrayList<BlueprintFrames>();
         var sources = new ListTag();
         for (var id : bodies) {
@@ -50,7 +51,7 @@ public final class CreateJoints {
         var context = SubLevelSchematicSerializationContext.getCurrentContext();
         if (context == null
                 || context.getType() != SubLevelSchematicSerializationContext.Type.SAVE
-                || context.getMappings().size() < 2) return;
+                || context.getMappings().isEmpty()) return;
         var data =
                 level instanceof ServerLevel server
                         ? capture(server, context.getMappings().keySet())
@@ -67,13 +68,32 @@ public final class CreateJoints {
             tag.remove("origin");
         }
         var entries = data.getList("entries", Tag.TAG_COMPOUND);
+        var notices = data.getList("skipped", Tag.TAG_COMPOUND);
+        notices.removeIf(
+                item -> !frames.getCompound(((CompoundTag) item).getInt("a")).hasUUID("template"));
+        // The client prefetch may include a plot which the final Sable template omits.
         entries.removeIf(
                 item -> {
                     var row = (CompoundTag) item;
-                    return !frames.getCompound(row.getInt("a")).hasUUID("template")
-                            || !frames.getCompound(row.getInt("b")).hasUUID("template");
+                    boolean a = frames.getCompound(row.getInt("a")).hasUUID("template");
+                    boolean b = frames.getCompound(row.getInt("b")).hasUUID("template");
+                    if (a && b) return false;
+                    if (a != b && row.hasUUID("bodyA") && row.hasUUID("bodyB")) {
+                        var notice = new CompoundTag();
+                        notice.putString("owner", row.getString("owner"));
+                        notice.putUUID("id", row.getUUID("id"));
+                        notice.putInt("a", row.getInt(a ? "a" : "b"));
+                        notice.putUUID("bodyA", row.getUUID(a ? "bodyA" : "bodyB"));
+                        notice.putIntArray("fromA", row.getIntArray(a ? "fromA" : "fromB"));
+                        notice.putString("reason", SkipReason.OUTSIDE_SELECTION.name());
+                        notices.add(notice);
+                    }
+                    return true;
                 });
-        if (!entries.isEmpty()) root.put(KEY, data);
+        if (entries.isEmpty()) data.remove("entries");
+        if (notices.isEmpty()) data.remove("skipped");
+        else data.put("skipped", notices);
+        if (!entries.isEmpty() || !notices.isEmpty()) root.put(KEY, data);
     }
 
     public static void restore(

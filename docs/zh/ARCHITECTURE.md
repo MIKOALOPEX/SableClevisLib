@@ -25,17 +25,21 @@ SableClevisLib/
 │  ├─ Integrations.java            检查可选依赖并注册适配器
 │  ├─ BlueprintOwners.java         允许参与蓝图复制的所有者
 │  ├─ common/                     双端筛选、挂点换算和成组恢复
+│  │  ├─ BlueprintJoints.java     蓝图导出与恢复入口
+│  │  ├─ BlueprintCodec.java      记录编解码、格式与容量校验
+│  │  ├─ BlueprintHooks.java      所有者回调、坐标映射与撤销
+│  │  └─ JointPlacement.java      逐条验证、分组提交与失败回滚
 │  ├─ photomancy/                 Photomancy 保存与放置事件
 │  ├─ create/                     Create 蓝图与蓝图大炮
+│  │  ├─ mixin/                   蓝图与笔、导出、读取、创造放置和大炮
+│  │  ├─ PrinterData.java         仅在本次放置或大炮初始化期间读取附加数据
+│  │  ├─ QuillNetwork.java        本地保存时取得所选物体的约束
+│  │  ├─ CreateJoints.java        绑定蓝图内的临时物体标识
+│  │  ├─ CannonPlan.java          材料清单和打印顺序
+│  │  ├─ CannonJob.java           发射、暂停和断点续建
+│  │  └─ CannonAssembly.java      生成物理体并恢复组内约束
 │  ├─ toolgun/                    载具蓝图、选区与容器检查
 │  └─ AdapterGate.java            可选 Mixin 的版本检查
-│     ├─ mixin/                   蓝图与笔、导出、读取、创造放置和大炮
-│     ├─ PrinterData.java         仅在本次放置或大炮初始化期间读取附加数据
-│     ├─ QuillNetwork.java        本地保存时取得所选物体的约束
-│     ├─ CreateJoints.java        绑定蓝图内的临时物体标识
-│     ├─ CannonPlan.java          材料清单和打印顺序
-│     ├─ CannonJob.java           发射、暂停和断点续建
-│     └─ CannonAssembly.java      生成物理体并恢复组内约束
 ├─ clevisprobe/
 │  ├─ src/main/java/               工具入口、命令、权限和服务端处理
 │  ├─ src/main/resources/          工具模组信息和中英文语言文件
@@ -64,7 +68,7 @@ Core 不引用动作组合、界面或蓝图模组。配置棒的通用代码与
 | 文件 | 用途 |
 |---|---|
 | `sableclevislib-<version>.jar` | 放入游戏的 `mods` 目录，也是调用方的编译依赖 |
-| `sableclevislib-<version>-javadoc.jar` | 随主包提供给开发者。在 IDE 中关联，或解压后打开 `index.html`。不放入游戏 |
+| `sableclevislib-<version>-javadoc.jar` | 构建时与主包一同生成。可在 IDE 中关联，或解压后打开 `index.html`。不放入游戏 |
 
 主 JAR 包含以下部分。
 
@@ -80,7 +84,11 @@ Sable 是必需的外部依赖。LDLib2、Create、Toolgun、Sable Photomancy �
 
 ## 适配层边界
 
-**共用逻辑**　`BlueprintOwners` 允许模组主动登记可复制的所有者。`compat/common` 按选中端点查找候选记录、转换挂点、为副本分配新标识并按所有者成组恢复。它只处理双端都在选区内的活动持久约束。接地、跨区和临时约束留在原场景。
+**共用逻辑**　`BlueprintOwners` 允许模组主动登记可复制的所有者。`compat/common` 按选中端点查找候选记录、转换挂点、为副本分配新标识并按所有者成组恢复。它只处理双端都在选区内的活动持久约束。接地、跨区和临时约束留在原场景。带回调的所有者可以为接地和跨区连接留下只含定位信息的清理通知。普通复制先逐条校验再成组提交，载具容器对所有应恢复的记录统一提交或撤销。
+
+`BlueprintHooks` 将约束及端点映射交给对应的所有者。`JointGroup.coordinate` 统一处理首次激活和失败撤销，无需常驻的逐刻监听。`JointRef.customData` 单独保存自定义数据，临时 Motor 指令只保留在当前物理绑定中，绑定替换时清除。
+
+维度存储和蓝图子标签各自维护独立的格式标记，与模组版本号无关。两者都接受结构匹配的无标记数据，先检查标记再读取内容。`JointData` 保护存储免遭覆盖，`JointStorage` 负责显式备份和按键清理。`BlueprintCodec` 在分配 UUID 前检查格式、记录数量和数据大小。普通复制允许单条拒绝，载具容器在提交阶段要求整组成功。这些操作只在读取、保存、放置或显式维护时运行。
 
 **Sable Photomancy**　`compat/photomancy` 接收保存和放置事件。Synaxis 使用自己的事件处理代码，Clevis 不解释或改写它的记录。
 

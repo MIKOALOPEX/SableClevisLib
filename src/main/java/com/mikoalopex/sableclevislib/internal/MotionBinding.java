@@ -63,7 +63,33 @@ final class MotionBinding extends Binding {
     private final RotationRig rotations;
     private Joint applied;
     private GuideController controller;
-    private JointDrives spin;
+    private JointDrives rates;
+
+    private void rate(Joint.Axis key, boolean enabled) {
+        if (rates == null) {
+            if (!enabled) return;
+            rates = new JointDrives();
+        }
+        rates.set(key, enabled);
+        if (!rates.linear() && !rates.angular()) rates = null;
+    }
+
+    @Override
+    void applyOverride(Joint.Axis key) {
+        var command = command(key);
+        boolean velocity = command == null ? drive(key).angularRate() != 0 : command.velocity();
+        if (key == Joint.Axis.TX && controller != null) {
+            controller.overrideChanged(velocity);
+            return;
+        }
+        if (rotations != null && source.layers().uses(key)) {
+            measure(source);
+            rotations.step(this, measured, worldA, controller, gains, 0);
+            return;
+        }
+        rate(key, velocity);
+        if (!velocity) super.applyOverride(key);
+    }
 
     MotionBinding(
             ServerSubLevelContainer container, Joint joint, NativePair pair, double initialTravel) {
@@ -179,7 +205,12 @@ final class MotionBinding extends Binding {
 
     private void update(ServerSubLevelContainer container, Joint request, double initialTravel) {
         if (request.equals(source)) return;
-        if (releaseDistanceOnly(request)) {
+        boolean overridden = resetOverrides();
+        if (overridden) {
+            rates = null;
+            if (controller != null) controller.resetCommand();
+        }
+        if (!overridden && releaseDistanceOnly(request)) {
             // Preserve the motor reference, load scaling and sleep state on a policy-only edit.
             source = request;
             if (!source.held()) applied = applied.releaseDistance(source.guide().releaseDistance());
@@ -190,10 +221,7 @@ final class MotionBinding extends Binding {
         gains = MotorGains.forJoint(request);
         nextSample = 0.25;
         var motor = next.drives().get(Joint.Axis.RX);
-        if (rotations != null || motor == null || motor.angularRate() == 0) spin = null;
-        else if (spin == null
-                || applied == null
-                || !motor.equals(applied.drives().get(Joint.Axis.RX))) spin = new JointDrives();
+        rate(Joint.Axis.RX, rotations == null && motor != null && motor.angularRate() != 0);
         boolean wasControlled = controller != null;
         if (next.guide() == null
                 || (next.path() == null && !next.drives().containsKey(Joint.Axis.TX)))
@@ -234,17 +262,19 @@ final class MotionBinding extends Binding {
         if (rotations != null || controlled()) step(container, 0);
         if (gains != MotorGains.RAW || previousGains != MotorGains.RAW) {
             refreshGains(true);
-            if (controller != null || spin != null || rotations != null) step(container, 0);
-        } else applyMotors(wasControlled ? null : previous);
+            if (controller != null || rates != null || rotations != null) step(container, 0);
+        } else applyMotors(wasControlled || overridden ? null : previous);
         pair.wake();
     }
 
     private void applyMotors(Joint previous) {
         applied.drives()
                 .forEach(
-                        (key, drive) -> {
+                        (key, declared) -> {
                             if (rotations != null && applied.layers().uses(key)) return;
-                            if (drive.angularRate() != 0
+                            var override = command(key);
+                            var drive = override == null ? declared : override.drive;
+                            if (rates != null && rates.has(key)
                                     || (controller != null && key == Joint.Axis.TX)) return;
                             if (previous != null && drive.equals(previous.drives().get(key)))
                                 return;
@@ -265,7 +295,6 @@ final class MotionBinding extends Binding {
         applyMotors(null);
         if (rig != null) rig.retune(gains);
         if (controller != null) controller.retune(gains.get(Joint.Axis.TX));
-        if (spin != null) spin.retune(gains.get(Joint.Axis.RX));
     }
 
     private boolean monitorHold() {
@@ -275,17 +304,17 @@ final class MotionBinding extends Binding {
     public boolean controlled() {
         return basis != null && basis.dynamic()
                 || heldFrame != null && lateral.dynamic()
-                || rotations != null && rotations.dynamic(source)
+                || rates != null
+                || rotations != null && rotations.dynamic(this)
                 || gains != MotorGains.RAW
                 || controller != null
-                || spin != null
                 || monitorHold()
                 || rig != null && (rig.driven() || rig.dynamicFrame());
     }
 
     public StepResult step(ServerSubLevelContainer container, double dt) {
         if (rotations != null
-                || spin != null
+                || rates != null && rates.angular()
                 || basis != null && basis.dynamic()
                 || lateral != null && lateral.dynamic()
                 || rig != null && (rig.dynamicFrame() || rig.angularSpeed())) measure(source);
@@ -303,12 +332,19 @@ final class MotionBinding extends Binding {
             if (GuideController.beyondLimit(source.guide(), local, held, error))
                 return StepResult.RELEASE;
         }
-        var local = controller == null ? null : local(applied);
+        var local =
+                controller == null && (rates == null || !rates.linear()) ? null : local(applied);
         if (basis != null && local != null) basis.project(local);
+        if (rates != null && rates.linear()) rates.move(this, local, dt);
         StepResult result =
                 controller == null
                         ? StepResult.CONTINUE
-                        : controller.step(applied, (GenericConstraintHandle) handle, dt, local);
+                        : controller.step(
+                                applied,
+                                (GenericConstraintHandle) handle,
+                                dt,
+                                local,
+                                command(Joint.Axis.TX));
         if (result == StepResult.RELEASE) return result;
         if (rig != null) {
             if (rig.dynamicFrame()
@@ -327,14 +363,13 @@ final class MotionBinding extends Binding {
                 rig.drive(measured, dt, local, source.held() ? source.guide().held() : position());
             }
         }
-        if (rotations != null) rotations.step(source, measured, worldA, controller, gains, dt);
-        if (spin != null) {
+        if (rotations != null) rotations.step(this, measured, worldA, controller, gains, dt);
+        if (rates != null && rates.angular()) {
             if (source.path() != null && controller != null)
                 measured.mul(relative.set(controller.attitude()).conjugate());
             if (source.path() != null && controller == null) measure(applied);
-            spin.spin(
-                    applied,
-                    motorHandle(Joint.Axis.RX),
+            rates.spin(
+                    this,
                     measured,
                     basis != null
                             ? basis.angular()
@@ -365,7 +400,6 @@ final class MotionBinding extends Binding {
     public long motors() {
         return staticWrites
                 + (controller == null ? 0 : controller.motorChanges())
-                + (spin == null ? 0 : spin.writes())
                 + (rig == null ? 0 : rig.writes())
                 + (rotations == null ? 0 : rotations.writes);
     }

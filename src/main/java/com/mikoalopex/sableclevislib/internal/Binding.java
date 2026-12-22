@@ -32,6 +32,62 @@ public abstract class Binding implements LiveBinding {
     long staticWrites;
     double nextSample;
     Joint source;
+    private Command[] overrides;
+
+    /** A channel is allocated only while the owner is overriding this axis. */
+    static final class Command {
+        Joint.Drive drive;
+        double rate;
+
+        boolean velocity() {
+            return Double.isFinite(rate);
+        }
+    }
+
+    final Command command(Joint.Axis key) {
+        return overrides == null ? null : overrides[key.ordinal()];
+    }
+
+    final Joint.Drive drive(Joint.Axis key) {
+        var command = command(key);
+        return command == null ? source.drives().get(key) : command.drive;
+    }
+
+    final boolean resetOverrides() {
+        boolean changed = overrides != null;
+        overrides = null;
+        return changed;
+    }
+
+    @Override
+    public final void runtimeMotor(Joint.Axis key, Joint.Drive drive, double rate) {
+        var command = command(key);
+        if (drive == null) {
+            if (command == null) return;
+            overrides[key.ordinal()] = null;
+            boolean empty = true;
+            for (var remaining : overrides)
+                if (remaining != null) {
+                    empty = false;
+                    break;
+                }
+            if (empty) overrides = null;
+        } else {
+            if (command == null) {
+                if (overrides == null) overrides = new Command[Joint.Axis.values().length];
+                command = overrides[key.ordinal()] = new Command();
+            } else if (drive.equals(command.drive) && Double.compare(rate, command.rate) == 0)
+                return;
+            command.drive = drive;
+            command.rate = rate;
+        }
+        applyOverride(key);
+        pair.wake();
+    }
+
+    void applyOverride(Joint.Axis key) {
+        motor(key, drive(key));
+    }
 
     Binding(NativePair pair, Joint effective, Joint request) {
         this.pair = pair;
@@ -83,11 +139,15 @@ public abstract class Binding implements LiveBinding {
     }
 
     final void motor(Joint.Axis key, Joint.Drive drive) {
+        motor(key, drive, drive.target());
+    }
+
+    final void motor(Joint.Axis key, Joint.Drive drive, double target) {
         double gain = gains.get(key);
         motorHandle(key)
                 .setMotor(
                         axis(key),
-                        drive.target(),
+                        target,
                         MotorGains.scale(drive.stiffness(), gain),
                         MotorGains.scale(drive.damping(), gain),
                         drive.cap() > 0,

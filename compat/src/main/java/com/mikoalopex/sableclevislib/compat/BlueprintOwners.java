@@ -1,8 +1,11 @@
 package com.mikoalopex.sableclevislib.compat;
 
+import com.mikoalopex.sableclevislib.compat.common.BlueprintHooks;
+
 import net.minecraft.resources.ResourceLocation;
 
-import java.util.Set;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -11,7 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * open store for the owner.
  */
 public final class BlueprintOwners {
-    private static final Set<ResourceLocation> OWNERS = ConcurrentHashMap.newKeySet();
+    private static final BlueprintHooks NONE = new BlueprintHooks() {};
+    private static final Map<ResourceLocation, BlueprintHooks> OWNERS = new ConcurrentHashMap<>();
 
     static {
         register(ResourceLocation.fromNamespaceAndPath("sableclevistest", "bench"));
@@ -28,7 +32,40 @@ public final class BlueprintOwners {
      * @throws NullPointerException if the owner is null
      */
     public static void register(ResourceLocation owner) {
-        OWNERS.add(owner);
+        OWNERS.putIfAbsent(owner, NONE);
+    }
+
+    /**
+     * Registers a single process-wide handler during mod setup. Reusing the same instance is safe.
+     * Keep level-specific state in each restore context.
+     *
+     * @param owner stable persistence owner
+     * @param hooks owner callbacks for all supported blueprint providers
+     * @throws IllegalStateException if another handler is already installed
+     * @throws NullPointerException if either argument is null
+     */
+    public static void register(ResourceLocation owner, BlueprintHooks hooks) {
+        Objects.requireNonNull(hooks);
+        OWNERS.compute(
+                owner,
+                (id, previous) -> {
+                    if (previous != null && previous != NONE && previous != hooks)
+                        throw new IllegalStateException(
+                                "Blueprint handler already registered for " + owner);
+                    return hooks;
+                });
+    }
+
+    /**
+     * Looks up a registered handler without opening the owner store.
+     *
+     * @param owner persistence owner
+     * @return custom handler or null for a simple or unregistered owner
+     * @throws NullPointerException if the owner is null
+     */
+    public static BlueprintHooks hooks(ResourceLocation owner) {
+        var hooks = OWNERS.get(owner);
+        return hooks == NONE ? null : hooks;
     }
 
     /**
@@ -39,6 +76,6 @@ public final class BlueprintOwners {
      * @throws NullPointerException if the owner is null
      */
     public static boolean registered(ResourceLocation owner) {
-        return OWNERS.contains(owner);
+        return OWNERS.containsKey(owner);
     }
 }

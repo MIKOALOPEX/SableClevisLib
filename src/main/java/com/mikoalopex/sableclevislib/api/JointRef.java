@@ -9,6 +9,8 @@ import com.mikoalopex.sableclevislib.core.Diagnostic;
 import com.mikoalopex.sableclevislib.internal.Binding;
 import com.mikoalopex.sableclevislib.internal.LiveBinding;
 
+import net.minecraft.nbt.CompoundTag;
+
 import org.joml.Vector3d;
 
 import java.util.List;
@@ -28,6 +30,7 @@ import java.util.function.UnaryOperator;
 public final class JointRef extends ConstraintSet.Entry<Key> {
     private final Clevis service;
     private Joint request;
+    private CompoundTag custom;
     private LiveBinding binding;
     private double payout = Double.NaN;
 
@@ -57,6 +60,61 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
      */
     public Joint request() {
         return request;
+    }
+
+    /**
+     * Returns a detached copy of the owner metadata, empty by default.
+     *
+     * @return current owner data, independent of the live reference
+     * @throws IllegalStateException if accessed off the server thread or after shutdown
+     */
+    public CompoundTag customData() {
+        service.checkAccess();
+        return custom == null ? new CompoundTag() : custom.copy();
+    }
+
+    /**
+     * Replaces owner metadata without changing physics. An empty compound clears it. Open stores
+     * persist this data with the joint. Pending groups and welds publish it only on success.
+     *
+     * @param data owner-defined NBT, copied on input
+     * @return this reference
+     * @throws IllegalArgumentException for invalid or oversized metadata
+     * @throws IllegalStateException for removed or temporary joints or invalid mutation timing
+     * @throws NullPointerException for null data
+     */
+    public JointRef customData(CompoundTag data) {
+        service.checkMutation();
+        if (phase() == Phase.REMOVED || temporary())
+            throw new IllegalStateException("Expected a live declaration");
+        customDataSize(data);
+        if (data.isEmpty() ? custom == null : data.equals(custom)) return this;
+        custom = data.isEmpty() ? null : data.copy();
+        var store = service.archives.get(key.owner());
+        if (store != null && pending == null && alignment == null) store.custom(key.slot(), custom);
+        return this;
+    }
+
+    /**
+     * Checks the metadata budget before copying or exporting a tag.
+     *
+     * @param data owner metadata with at most 32 levels of nesting
+     * @return encoded payload size in bytes, zero for absent metadata
+     * @throws IllegalArgumentException for invalid NBT or more than 64 KiB per joint
+     * @throws NullPointerException for null data
+     */
+    public static int customDataSize(CompoundTag data) {
+        return JointData.customSize(data);
+    }
+
+    void restoreData(CompoundTag data) {
+        custom = data;
+    }
+
+    void publish(JointData archive) {
+        archive.put(key.slot(), request);
+        if (custom != null) archive.custom(key.slot(), custom);
+        if (!exclusions.isEmpty()) archive.sources(key.slot(), exclusions);
     }
 
     boolean replace(Joint request) {
@@ -136,6 +194,90 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
         return edit(j -> j.reel(length, j.rope().speed()));
     }
 
+    /**
+     * Overrides an existing motor on the current binding without editing the declaration, save data
+     * or blueprint. Position is in blocks or radians. RX also accepts {@link Joint.Drive#spin}. The
+     * override lasts until cleared, a changed declaration is applied or the binding is lost.
+     *
+     * @param axis axis with a declared drive
+     * @param drive target, stiffness, damping and force or torque cap in Sable units
+     * @return this reference
+     * @throws IllegalArgumentException for a missing motor, negative spring length or unsupported
+     *     rate
+     * @throws IllegalStateException outside an active binding, during entry or hold, or at invalid
+     *     mutation time
+     * @throws NullPointerException if either argument is null
+     */
+    public JointRef runtimeMotor(Joint.Axis axis, Joint.Drive drive) {
+        if (drive.angularRate() != 0 && axis != Joint.Axis.RX)
+            throw new IllegalArgumentException("Spin requires RX");
+        return overrideMotor(
+                axis, drive, drive.angularRate() == 0 ? Double.NaN : drive.angularRate());
+    }
+
+    /**
+     * Advances an existing motor reference at a signed rate without saving it. Zero holds the
+     * reference. Motion follows the same load policy and limits as the declared drive. Rates are
+     * integrated per physics step with bounded lead, so actual speed depends on load. Guide
+     * auto-lock is suspended for a runtime TX command.
+     *
+     * @param axis driven linear or angular axis
+     * @param speed signed blocks per second or radians per second
+     * @param stiffness positive proportional gain
+     * @param damping non-negative derivative gain
+     * @param cap non-negative force or torque limit in Sable units, zero for unlimited
+     * @return this reference
+     * @throws IllegalArgumentException for invalid settings, springs, unsupported axes or a missing
+     *     drive
+     * @throws IllegalStateException outside an active binding, during entry or hold, or at invalid
+     *     mutation time
+     * @throws NullPointerException if axis is null
+     */
+    public JointRef runtimeSpeed(
+            Joint.Axis axis, double speed, double stiffness, double damping, double cap) {
+        if (!Double.isFinite(speed) || stiffness <= 0)
+            throw new IllegalArgumentException("Expected a finite rate and positive stiffness");
+        return overrideMotor(axis, new Joint.Drive(0, stiffness, damping, cap), speed);
+    }
+
+    /**
+     * Restores one motor's declared settings on the same binding.
+     *
+     * @param axis axis with a declared drive
+     * @return this reference
+     * @throws IllegalArgumentException if the axis has no declared drive
+     * @throws IllegalStateException outside an active binding, during entry or hold, or at invalid
+     *     mutation time
+     * @throws NullPointerException if axis is null
+     */
+    public JointRef clearRuntimeMotor(Joint.Axis axis) {
+        return overrideMotor(axis, null, Double.NaN);
+    }
+
+    private JointRef overrideMotor(Joint.Axis axis, Joint.Drive drive, double rate) {
+        service.checkMutation();
+        Objects.requireNonNull(axis);
+        if (phase() != Phase.ACTIVE
+                || pending != null
+                || temporary()
+                || invalidated
+                || completion != StepResult.CONTINUE
+                || request.entering()
+                || request.held()
+                || !valid()) throw new IllegalStateException("Expected an active motor binding");
+        if (!request.drives().containsKey(axis))
+            throw new IllegalArgumentException("Missing declared drive");
+        if (request.radial() && drive != null && (drive.target() < 0 || Double.isFinite(rate)))
+            throw new IllegalArgumentException("Springs require a non-negative position");
+        long writes = binding.motors();
+        boolean controlled = binding.controlled();
+        binding.runtimeMotor(axis, drive, rate);
+        boolean dynamic = binding.controlled();
+        if (controlled != dynamic) service.bound(this, dynamic);
+        service.counters.motorChanges += binding.motors() - writes;
+        return this;
+    }
+
     Joint snapshot() {
         if (temporary()) return pull.target;
         if (request.rope() == null || Double.isNaN(payout) || payout == request.rope().length())
@@ -170,7 +312,7 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
                     "Only independent collision exclusion records can register batches");
         exclusions = Set.copyOf(sources);
         var store = service.archives.get(key.owner());
-        if (store != null) store.sources(key.slot(), exclusions);
+        if (store != null && pending == null) store.sources(key.slot(), exclusions);
     }
 
     /**
@@ -525,7 +667,7 @@ public final class JointRef extends ConstraintSet.Entry<Key> {
                 alignment.release();
                 alignment = null;
                 var archive = service.archives.get(key.owner());
-                if (archive != null) archive.put(key.slot(), request);
+                if (archive != null) publish(archive);
             }
             if (boundBefore) service.counters.rebuilt++;
             boundBefore = true;

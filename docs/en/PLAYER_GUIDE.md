@@ -401,6 +401,11 @@ Enter one command at a time in chat. You can use `/clevis pick` for each right-c
 - **One body.** Run `/clevis inspect` first. Preview with `/clevis clearbody` and delete with `/clevis clearbody confirm`. This includes all wand constraints involving the body, even those with another end outside the selection.
 - **Loaded records in this dimension.** Run `/clevis area loaded` and `/clevis area delete`. Review the result before running `/clevis area confirm`.
 - **Server-wide.** Back up the world. Preview with `/clevis purge`, then run `/clevis purge confirm` to clear registered wand records in all open dimensions, including waiting and failed records. This leaves unloaded chunks alone and preserves damaged records that could not be parsed. Omit the leading slash in the server console.
+- **Unread records in this dimension.** With permission level 2, run `/clevis unread` to preview the number of unreadable wand records. To discard them, run `/clevis unread confirm` as the same operator in the same dimension within 600 ticks (about 30 seconds at normal speed). Preview again if the records change or the preview expires. Waiting and failed live constraints remain intact.
+
+Server-wide cleanup and unread cleanup first back up the affected wand stores under each dimension's `data/clevis-backups/`. A failed backup stops deletion. Other mods manage their own records. These files cover wand records only. Back up the full world before upgrading.
+
+If an entire store cannot open, stop the server and back up the world. Verify mod versions and preserve the original `data/sableclevistest_wand.dat`. Restore that file from a backup for the same world and dimension. Restoration rolls back that dimension's wand records to the backup time.
 
 ## Quick reference
 

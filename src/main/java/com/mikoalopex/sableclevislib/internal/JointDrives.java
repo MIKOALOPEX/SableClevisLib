@@ -1,30 +1,42 @@
 package com.mikoalopex.sableclevislib.internal;
 
-import static com.mikoalopex.sableclevislib.api.Joint.Axis.RX;
-
 import com.mikoalopex.sableclevislib.api.Joint;
-
-import dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis;
-import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
+import com.mikoalopex.sableclevislib.api.Joint.Axis;
 
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
+import org.joml.Vector3d;
 
-/** Native motor tuning and angular position references. No body forces are injected. */
+/** Integrates bounded position references for native motors without a guide or angle group. */
 final class JointDrives {
-    private double gain = 1;
-    private boolean dirty;
+    private static final Axis[] AXES = Axis.values();
+    private final Channel[] channels = new Channel[AXES.length];
+    private final Quaterniond scratch = new Quaterniond();
+    private int linear, angular;
 
-    void retune(double scale) {
-        if (gain != scale) dirty = true;
-        gain = scale;
+    private static final class Channel {
+        double reference = Double.NaN;
+        double gain;
+        Joint.Drive last;
     }
 
-    private double reference = Double.NaN;
-    private long writes;
+    boolean linear() {
+        return linear != 0;
+    }
 
-    long writes() {
-        return writes;
+    boolean angular() {
+        return angular != 0;
+    }
+
+    boolean has(Axis axis) {
+        return channels[axis.ordinal()] != null;
+    }
+
+    void set(Axis axis, boolean enabled) {
+        if (enabled == has(axis)) return;
+        channels[axis.ordinal()] = enabled ? new Channel() : null;
+        if (axis.ordinal() < 3) linear += enabled ? 1 : -1;
+        else angular += enabled ? 1 : -1;
     }
 
     static double advance(
@@ -36,29 +48,42 @@ final class JointDrives {
         return Math.IEEEremainder(next, 2 * Math.PI);
     }
 
-    private final Quaterniond scratch = new Quaterniond();
+    void move(MotionBinding binding, Vector3d position, double dt) {
+        for (int i = 0; i < 3; i++) {
+            if (channels[i] != null) update(binding, AXES[i], position.get(i), dt);
+        }
+    }
 
-    void spin(
-            Joint j,
-            PhysicsConstraintHandle handle,
-            Quaterniond relative,
-            Quaterniondc orientation,
-            double dt) {
-        var motor = j.drives().get(RX);
+    void spin(MotionBinding binding, Quaterniond relative, Quaterniondc orientation, double dt) {
         if (orientation != null)
             relative = scratch.set(orientation).conjugate().mul(relative).mul(orientation);
-        double measured = Math.IEEEremainder(2 * Math.atan2(relative.x, relative.w), 2 * Math.PI);
-        double next = advance(reference, measured, motor.angularRate(), dt, j.limits().get(RX));
-        if (!dirty && reference == next) return;
-        dirty = false;
-        reference = next;
-        handle.setMotor(
-                ConstraintJointAxis.ANGULAR_X,
-                next,
-                MotorGains.scale(motor.stiffness(), gain),
-                MotorGains.scale(motor.damping(), gain),
-                motor.cap() > 0,
-                motor.cap());
-        writes++;
+        for (int i = 3; i < AXES.length; i++) {
+            if (channels[i] == null) continue;
+            double component = i == 3 ? relative.x : i == 4 ? relative.y : relative.z;
+            double angle = Math.IEEEremainder(2 * Math.atan2(component, relative.w), 2 * Math.PI);
+            update(binding, AXES[i], angle, dt);
+        }
+    }
+
+    private void update(MotionBinding binding, Axis key, double measured, double dt) {
+        var channel = channels[key.ordinal()];
+        var motor = binding.drive(key);
+        var command = binding.command(key);
+        var range = binding.source.limits().get(key);
+        double rate = command == null ? motor.angularRate() : command.rate;
+        double previous = channel.reference;
+        double next;
+        if (key.ordinal() >= 3) next = advance(previous, measured, rate, dt, range);
+        else {
+            double lead = Double.isNaN(previous) ? 0 : previous - measured;
+            next = measured + Math.clamp(lead + dt * rate, -1, 1);
+            if (range != null) next = Math.clamp(next, range.min(), range.max());
+        }
+        double gain = binding.gain(key);
+        if (next == previous && motor == channel.last && gain == channel.gain) return;
+        binding.motor(key, motor, next);
+        channel.last = motor;
+        channel.reference = next;
+        channel.gain = gain;
     }
 }

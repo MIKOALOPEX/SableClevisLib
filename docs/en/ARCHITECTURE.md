@@ -25,17 +25,21 @@ SableClevisLib/
 │  ├─ Integrations.java            Optional dependency checks and adapter registration
 │  ├─ BlueprintOwners.java         Owners that opt into blueprint copying
 │  ├─ common/                      Endpoint filtering, anchor conversion and group restore
+│  │  ├─ BlueprintJoints.java     Public capture and placement entry points
+│  │  ├─ BlueprintCodec.java      Snapshot encoding, format checks and size limits
+│  │  ├─ BlueprintHooks.java      Owner callbacks, block mappings and compensation
+│  │  └─ JointPlacement.java      Candidate validation, submission and rollback
 │  ├─ photomancy/                  Photomancy save and placement events
 │  ├─ create/                      Create schematics and Schematicannon
+│  │  ├─ mixin/                    Quill selection, export, read, Creative placement and printing
+│  │  ├─ PrinterData.java          Extra data for one placement or cannon initialization
+│  │  ├─ QuillNetwork.java         Constraint snapshots for local schematic saves
+│  │  ├─ CreateJoints.java         Temporary body IDs within a schematic
+│  │  ├─ CannonPlan.java           Material list and print order
+│  │  ├─ CannonJob.java            Firing, pausing and resuming a print
+│  │  └─ CannonAssembly.java       Body creation and constraint restoration
 │  ├─ toolgun/                     Native vehicle archives, selection and container checks
 │  └─ AdapterGate.java             Optional mixin version checks
-│     ├─ mixin/                    Quill selection, export, read, Creative placement and printing
-│     ├─ PrinterData.java          Extra data for one placement or cannon initialization
-│     ├─ QuillNetwork.java         Constraint snapshots for local schematic saves
-│     ├─ CreateJoints.java         Temporary body IDs within a schematic
-│     ├─ CannonPlan.java           Material list and print order
-│     ├─ CannonJob.java            Firing, pausing and resuming a print
-│     └─ CannonAssembly.java       Body creation and constraint restoration
 ├─ clevisprobe/
 │  ├─ src/main/java/               Tool entry point, commands, permissions and server logic
 │  ├─ src/main/resources/          Tool metadata and English and Chinese language files
@@ -64,7 +68,7 @@ Core has no dependency on motion composition, the interface or blueprint mods. T
 | File | Use |
 |---|---|
 | `sableclevislib-<version>.jar` | Install in the game's `mods` directory. Use the same file as a compile dependency in other mods. |
-| `sableclevislib-<version>-javadoc.jar` | Developer reference distributed alongside the main JAR. Attach it in your IDE or extract it and open `index.html`. Keep it out of `mods`. |
+| `sableclevislib-<version>-javadoc.jar` | The build generates the developer reference alongside the main JAR. Attach it in your IDE or extract it and open `index.html`. Keep it out of `mods`. |
 
 The main JAR contains three parts.
 
@@ -80,7 +84,11 @@ The game reads the nested tool's metadata at startup. If LDLib2 is missing or to
 
 ## Integration boundaries
 
-**Shared logic.** Mods opt owners into copying through `BlueprintOwners`. The `compat/common` package finds candidate records by endpoint, converts anchors, assigns fresh IDs to copies and restores groups by owner. It copies only active, persistent constraints with both endpoints in the selection. Ground connections, links across the selection boundary and temporary constraints stay in the original scene.
+**Shared logic.** Mods opt owners into copying through `BlueprintOwners`. The `compat/common` package finds candidate records by endpoint, converts anchors, assigns fresh IDs to copies and restores groups by owner. It copies only active, persistent constraints with both endpoints in the selection. Ground connections, links across the selection boundary and temporary constraints stay in the original scene. Owners with hooks can leave cleanup notices for ground and cross-boundary links. Ordinary copies validate entries individually before group submission. Vehicle containers coordinate all required records in one transaction.
+
+`BlueprintHooks` hands each owner its joint and endpoint mappings. `JointGroup.coordinate` links first activation and compensation without a permanent tick listener. `JointRef.customData` stores detached metadata. Temporary motor commands stay on the live binding and disappear when it is replaced.
+
+Level stores and blueprint compounds track their formats independently of the mod version. Both readers validate markers and accept structurally valid unmarked data. `JointData` protects existing stores from replacement. `JointStorage` handles explicit backups and selected unread records. `BlueprintCodec` validates the format, record count and size before allocating UUIDs. Ordinary copies allow individual rejection. Vehicle containers require a complete submission across owners. These checks run only on load, save, placement or explicit maintenance.
 
 **Sable Photomancy.** The `compat/photomancy` adapter handles save and placement events. Synaxis has its own event handlers. Clevis leaves Synaxis records untouched.
 

@@ -54,10 +54,12 @@ final class RotationRig {
                 && j.layers().component(0).equals(AngleArc.FULL);
     }
 
-    boolean dynamic(Joint j) {
-        var drive = j.drives().get(layers.parent());
+    boolean dynamic(MotionBinding binding) {
+        var drive = binding.drive(layers.parent());
+        var command = binding.command(layers.parent());
         return child != null
                 || frame != null && frame.dynamic()
+                || command != null && command.velocity()
                 || drive != null && drive.angularRate() != 0;
     }
 
@@ -136,12 +138,13 @@ final class RotationRig {
     }
 
     void step(
-            Joint joint,
+            MotionBinding binding,
             Quaterniond relative,
             Quaterniond worldA,
             GuideController guide,
             MotorGains gains,
             double dt) {
+        var joint = binding.source;
         boolean initial = outer.range == null;
         boolean movedA = false, movedB = false;
         if (frame != null) {
@@ -206,14 +209,14 @@ final class RotationRig {
                             a, scratch.set(first).rotateAxis(parent, u).rotateAxis(tilt, v));
                     frames++;
                 }
-                tip.drive(joint, gains, end, dt);
+                tip.drive(binding, gains, end, dt);
             }
             if (movedA || changed(parent, lastParent)) {
                 child.setFrame1(a, scratch.set(first).rotateAxis(parent, u));
                 lastParent = parent;
                 frames++;
             }
-            inner.drive(joint, gains, tilt, dt);
+            inner.drive(binding, gains, tilt, dt);
         }
         if (movedB && main != child || followChild && (changed(tilt, lastChild) || movedTip)) {
             scratch.set(second);
@@ -224,7 +227,7 @@ final class RotationRig {
         }
         lastChild = tilt;
         lastTip = end;
-        outer.drive(joint, gains, parent, dt);
+        outer.drive(binding, gains, parent, dt);
     }
 
     private static AngleArc rangeFor(RotationLayers.Band band, double angle) {
@@ -270,20 +273,21 @@ final class RotationRig {
             return center + local(angle);
         }
 
-        void drive(Joint joint, MotorGains gains, double angle, double dt) {
-            var drive = joint.drives().get(axis);
+        void drive(MotionBinding binding, MotorGains gains, double angle, double dt) {
+            var drive = binding.drive(axis);
             if (drive == null) return;
             double target = local(drive.target());
-            if (drive.angularRate() != 0) {
+            var command = binding.command(axis);
+            if (drive.angularRate() != 0 || command != null && command.velocity()) {
                 reference =
                         JointDrives.advance(
                                 reference,
                                 AngleArc.wrap(angle - center),
-                                drive.angularRate(),
+                                command == null ? drive.angularRate() : command.rate,
                                 dt,
                                 speedBounds);
                 target = reference;
-            }
+            } else reference = Double.NaN;
             double factor = gains.get(axis);
             if (target == last && motor == drive && gain == factor) return;
             handle.setMotor(

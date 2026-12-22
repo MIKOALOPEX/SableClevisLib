@@ -13,7 +13,8 @@ import java.util.UUID;
 /**
  * Immutable snapshot of a declaration with its current cable payout and independent collision batch
  * requests. A snapshot may carry batches only for a free declaration with contacts disabled, no
- * drives, no mount and no ground endpoint.
+ * drives, no mount and no ground endpoint. Owner metadata belongs to {@link JointRef#customData()}
+ * and is carried separately by persistence and blueprint providers. Runtime motors are excluded.
  *
  * @param joint captured declaration, never {@code null}
  * @param batches independent collision batch identifiers, copied to an immutable set

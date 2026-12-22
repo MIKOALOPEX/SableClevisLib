@@ -24,7 +24,10 @@ Attach the corresponding `-javadoc.jar` in your IDE. Only the main JAR belongs o
 | --- | --- |
 | `groundHinge` | Selects a loaded body by UUID and pivots it at a world point |
 | `openStore`, `watch`, `adjust`, `remove` | Persists the carriage, observes failures, changes travel and removes it |
+| `unreadSlots`, `discardConfirmed` | Review unread records for one owner and back them up before clearing a confirmed selection |
 | `registerDoors`, `openDoors`, `door`, `removeDoor` | Opts a separate owner into blueprint copying and tracks the original by UUID |
+| `registerControlledDoors`, `linkDoor` | Validate each hinge, remap controller links and clear skipped IDs on copies with rollback |
+| `piston`, `movePiston` | Declare a slider once and change its motor speed without saving each command |
 | `captureLinks`, `restoreLinks` | Save a selection and restore its connections using a blueprint provider's body mapping |
 | `spring` | Adds a spring with a specified rest length |
 | `attach` | Joins two bodies at a shared pivot and allows rotation and limited travel along X |
@@ -36,6 +39,6 @@ Attach the corresponding `-javadoc.jar` in your IDE. Only the main JAR belongs o
 | `alignFaces`, `attract` | Pulls two anchors together temporarily |
 | `cable`, `slide` | Creates a rope and transfers length between ropes sharing a winch point |
 
-Call `registerDoors` during mod setup and `openDoors` in each source and destination level before loading or creating doors. Run level operations on the server thread outside physics callbacks. Choose one implementation for each mechanism and replace the example owner and keys with your own. To persist declarations, call `openStore` once per server level before creating any constraints for that owner.
+Call `registerDoors` or `registerControlledDoors` during mod setup and `openDoors` in each source and destination level before loading or creating doors. Run level operations on the server thread outside physics callbacks. Choose one implementation for each mechanism and replace the example owner and keys with your own. To persist declarations, call `openStore` once per server level before creating any constraints for that owner.
 
 [API guide](../../docs/en/API.md) · [中文 API 指南](../../docs/zh/API.md) · [Attribution](../../docs/en/ARCHITECTURE.md#attribution-and-redistribution) · [License](../../LICENSE)

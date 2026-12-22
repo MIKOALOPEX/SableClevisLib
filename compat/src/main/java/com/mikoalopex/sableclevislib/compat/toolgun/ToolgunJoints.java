@@ -40,7 +40,7 @@ public final class ToolgunJoints {
     private ToolgunJoints() {}
 
     public static void save(ServerLevel level, CapturePlan plan, CompoundTag root) {
-        if (plan.sublevels().size() < 2) return;
+        if (plan.sublevels().isEmpty()) return;
         var frames = new ArrayList<BlueprintFrames>();
         var ids = new ListTag();
         for (var captured : plan.sublevels()) {
@@ -50,8 +50,9 @@ public final class ToolgunJoints {
             ids.add(NbtUtils.createUUID(captured.blueprintId()));
         }
         var data = new CompoundTag();
-        var result = BlueprintJoints.capture(level, frames, data);
-        if (result.saved() == 0) return;
+        var result = BlueprintJoints.captureDetailed(level, frames, data);
+        if (result.saved() == 0 && result.skipped() == 0) return;
+        if (result.skipped() > 0) data.putInt("noticeCount", result.skipped());
         data.putInt("count", result.saved());
         data.put("bodies", ids);
         root.put(KEY, data);
@@ -68,6 +69,7 @@ public final class ToolgunJoints {
         var selection = new HashSet<UUID>();
         for (var body : bodies) selection.add(body.getUniqueId());
         var required = new HashSet<Clevis.Key>();
+        var excluded = new HashSet<Clevis.Key>();
         for (var id : selection) {
             for (var ref : service.connected(id)) {
                 var key = ref.key();
@@ -75,10 +77,13 @@ public final class ToolgunJoints {
                         || !BlueprintOwners.registered(key.owner())
                         || key.uuid().isEmpty()) continue;
                 var joint = ref.request();
-                if (joint.a().isGround() || joint.b().isGround()) continue;
                 var other = id.equals(joint.a().body()) ? joint.b().body() : joint.a().body();
                 // Pair exclusions must never pull unrelated bodies into the container.
-                if (ref.independentCollision() && !selection.contains(other)) continue;
+                if (other == null || ref.independentCollision() && !selection.contains(other)) {
+                    if (BlueprintOwners.hooks(key.owner()) != null
+                            && JointSnapshot.hasStore(service, key.owner())) excluded.add(key);
+                    continue;
+                }
                 if (!selection.contains(other)
                         || ref.phase() != Phase.ACTIVE
                         || !JointSnapshot.hasStore(service, key.owner()))
@@ -86,18 +91,25 @@ public final class ToolgunJoints {
                 required.add(key);
             }
         }
-        if (required.isEmpty()) return;
+        if (required.isEmpty() && excluded.isEmpty()) return;
         byte[] bytes = PortableContainerStorage.readStoredBlueprint(prepared);
         var data = BlueprintArchiveCodec.decode(bytes).getCompound(KEY);
         if (!Arrays.equals(bytes, saved.fileContents())
                 && !data.equals(
                         BlueprintArchiveCodec.decode(saved.fileContents()).getCompound(KEY)))
             throw new IOException("Clevis data changed while preparing the container");
-        var entries = data.getList("entries", Tag.TAG_COMPOUND);
-        if (entries.size() != required.size()
-                || data.getInt("count") != required.size()
+        if (data.getInt("count") != required.size()
+                || data.getInt("noticeCount") != excluded.size()
                 || data.getList("bodies", Tag.TAG_INT_ARRAY).size() != selection.size())
             throw new IOException("Missing Clevis data in the prepared container");
+        verifyKeys(data.getList("entries", Tag.TAG_COMPOUND), required);
+        verifyKeys(data.getList("skipped", Tag.TAG_COMPOUND), excluded);
+    }
+
+    private static void verifyKeys(ListTag entries, HashSet<Clevis.Key> required)
+            throws IOException {
+        if (entries.size() != required.size())
+            throw new IOException("Incomplete Clevis container data");
         for (int i = 0; i < entries.size(); i++) {
             var row = entries.getCompound(i);
             if (!required.remove(
@@ -125,7 +137,11 @@ public final class ToolgunJoints {
                 };
         if (strict) {
             int count = data.getInt("count");
-            if (count < 1
+            int notices = data.getInt("noticeCount");
+            if (!data.contains("count", Tag.TAG_INT)
+                    || data.contains("noticeCount") && !data.contains("noticeCount", Tag.TAG_INT)
+                    || count + notices < 1
+                    || notices != data.getList("skipped", Tag.TAG_COMPOUND).size()
                     || count != data.getList("entries", Tag.TAG_COMPOUND).size()
                     || ids.size() != loaded.size())
                 throw new IllegalArgumentException("Incomplete Clevis container data");

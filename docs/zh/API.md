@@ -317,6 +317,20 @@ var updated = plan.withFreedoms(axes);
 
 在原生入口，`create` 接收的工厂在建立或重建时提供新的 Sable 配置。`configure` 替换设置回调，既可作用于当前句柄，也会在重建时重放。未重写的原生设置可能保留原值。`onStep` 只保留一个回调，用 `onStep(null)` 停止。不要把回调中的句柄缓存、移除或交给异步任务。
 
+### 临时调节 Motor
+
+先为需要控制的轴声明驱动，等约束进入 `ACTIVE`，再从服务端线程、物理步之外发指令。可用 [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java) 的 `piston` 创建液压杆。下面三行分别演示三种操作，按需选用。
+
+```java
+piston.runtimeMotor(TX, new Joint.Drive(3.0, 1200, 80, 5000));
+piston.runtimeSpeed(TX, -0.5, 1200, 80, 5000);
+piston.clearRuntimeMotor(TX);
+```
+
+第一行让液压杆移到 3 格，第二行以每秒 0.5 格的目标速度收回，第三行仅恢复 TX 的原声明。目标或速度之后依次是刚度、阻尼、力或扭矩上限。上限为 0 表示不限。旋转使用弧度和弧度每秒。速度控制要求刚度大于 0，速度为 0 时保持当前目标。每个物理步只让目标领先实际位置一小段，受阻时实际速度可能降低。
+
+指令只作用于 `Joint.drives()` 中已经声明的驱动。UUID、声明和原生句柄保持不变，指令不会把存档标记为已修改，也不会进入快照或蓝图。重复指令会跳过。声明发生变化、绑定失效或重新加载后，临时设置清除。临时控制 TX 时暂停导轨到位自动锁定。进入轨道期间、已锁定行程时以及临时吸附期间不接受指令。弹簧只接受非负长度目标。路径独立动作、绞盘和直接使用原生句柄的驱动仍由各自的控制器管理。
+
 ### 高级扩展点
 
 需要自行管理原生句柄和提交时机时，可同时继承 `ConstraintSet<K, E>` 与 `ConstraintSet.Entry<K>`，通过集合的 `service` 按服务端维度取得实例。集合持有条目。调用 `submit` 登记键与端点，地面一端使用 `null`。同一键的后续修改使用原条目，重新排队用 `schedule`。
@@ -366,6 +380,14 @@ var updated = plan.withFreedoms(axes);
 
 单条记录解析失败时保留原键，避免新约束覆盖。整个存储的所有者或结构不匹配时无法打开。请保留原数据并检查诊断，不要用空记录替换。持久化保存声明、绳长和禁碰批次，不保存原生句柄。不要依赖内部序列化布局或假定跨版本自动迁移。升级前备份世界，联机双方使用相同版本。
 
+升级时可直接读取结构有效、没有格式标记的旧存储。正常保存时写入标记，无需批量转换。标记类型错误、格式未知、文件损坏或归属不符时，`persist` 会拒绝打开该存储。捕获 `IllegalStateException` 后暂停该所有者在本维度的写入，其他所有者可继续运行。不要在原文件上初始化空记录。降级前应恢复升级前的世界备份，旧版可能忽略新增字段。
+
+在服务端线程、物理步之外使用 `JointStorage`。操作只涉及当前维度已打开的指定所有者存储，由调用方负责授权。
+
+- `unread(service, owner)` 返回无法解析的原始键名。等待加载和运行失败的约束不在其中。
+- `backup(service, owner)` 将当前存储快照写入该维度的 `data/clevis-backups/` 并返回文件名。快照包括约束、碰撞批次、自定义 NBT 和未读记录。
+- `discardUnread(service, owner, selected)` 接受已确认的非空键名集合。只要有一项不再属于未读记录，或备份失败，就不会删除任何记录。成功时返回备份文件名。用法见 `Consumer.unreadSlots` 和 `Consumer.discardConfirmed`。
+
 ### 运行环境
 
 最低依赖与可选集成见 [README](../../README.md)。调用方编译及运行时使用同一版本的主包和匹配的 Javadoc。需要条件加载时，将引用可选模组的代码隔离在独立适配器中。
@@ -382,20 +404,46 @@ var updated = plan.withFreedoms(axes);
 
 复制会保留原始选点、求解挂点、移动与旋转参考系、绳索当前放出长度及目标。放置时由蓝图会话重新分配约束和独立禁碰批次的 UUID，待物体建立后按所有者成组创建。普通复制允许跳过缺少物体的条目，载具容器要求完整提交已保存的记录。只在收集、放置和打印期间处理，不持续扫描世界。
 
-每张蓝图最多携带 1024 条 Clevis 记录，单条请求最多 1 MiB，合计最多 4 MiB。导出超过任一上限时会在服务端记录警告，整组 Clevis 数据跳过。请分组保存大型结构。
+每张蓝图内的约束请求和清理通知合计最多 1024 条，单条请求最多 1 MiB，自定义 NBT 每条最多 64 KiB、嵌套最多 32 层。请求和自定义数据合计最多 4 MiB。导出超过任一上限时会在服务端记录警告，整组 Clevis 数据跳过。请分组保存大型结构。
+
+导入先检查格式、总条数和总字节数，再解析请求、分配 UUID 和调用映射接口。普通 `place` 遇到未知格式、列表结构损坏或总量超限时只跳过整份 Clevis 数据，服务端记录一次警告，超限时注明实际值和上限。总量合规时，单条损坏或超限只跳过该条。严格 `restore` 遇到这些问题会抛出异常，宿主应取消本次移动并保留原件。
+
+### 让副本方块接管新约束
+
+初始化时调用一次 `BlueprintOwners.register(owner, hooks)`，为自己的方块类型实现 `compat.common.BlueprintHooks`。每次放置、每个所有者都有独立的 `Restore` 上下文。可参考 [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java) 的 `registerControlledDoors` 和 `linkDoor`。
+
+1. 用 `ref.customData(tag)` 设置约束附带的 NBT。已打开的存储会随约束保存它，读写均使用副本。传入空标签可清除。可选的 `capture` 回调能单独调整导出副本。只导出允许玩家获取的字段，避免复制物品栏、凭据或完整方块实体数据。
+2. 在 `beforeRestore` 中，用 `copy.joints().get(旧约束UUID).target()` 和 `copy.bodies().get(旧物体UUID).target()` 获取新编号。映射覆盖本所有者本次复制的约束及其端点。用 `copy.mapBlock(旧物体UUID, 原方块坐标)` 换算物理体存储坐标，世界旋转由蓝图工具处理。在这里改写条目的 `data()`，使再次复制时使用新编号和新坐标。
+
+   旧蓝图可能只保存了原物体 UUID 和相对挂点，约束仍可恢复。换算原方块位置前先检查 `copy.canMapBlock(旧物体UUID)`。缺少原点时仍可读取新 UUID，`mapBlock` 会抛出 `IllegalArgumentException`。确实需要方块坐标的所有者可在 `accept` 中拒绝这一条。蓝图提供者若持有可靠的原点，可通过 `Destination.sourceOrigin` 补充，不要猜测原点。
+3. 在 `afterRestore` 中，用新 UUID 字符串从 `group.members()` 取到已提交的引用。先核验目标方块类型、归属及原连接，再用 `copy.onRollback(撤销操作)` 登记补偿，然后写入新编号、标记方块已修改并同步客户端。库不会把任意 NBT 灌入方块。
+4. 需要物理句柄的工作放在 `activated` 中。激活完成前发生失败或取消时，已登记的操作按逆序撤销。成功激活后的正常拆除由调用者处理。
+
+#### 清理失效配对与逐条拒绝
+
+- **只有一端入选或另一端接地**时，`captureSkipped` 会收到原约束、选中端的物体 UUID 和一个空标签。只把定位副本控制器需要的安全字段写进去。蓝图只保留清理通知，不保存这条约束的物理请求，也不会为它分配新约束 UUID。
+- **放置副本**时，`skipped(copy, source, reason, data)` 会收到原约束 UUID 和可核实的副本端点映射。即使本次没有任何约束需要重建，也会处理通知。先核对方块类型和方块上保留的旧 UUID，登记 `copy.onRollback(...)` 后再清空副本的本地配对。不要用旧 UUID 删除原件上的约束。
+- **逐条校验**使用 `accept(copy, source, entry)`。这里的 `copy` 只包含该条候选。可以改写候选的 NBT，避免提前修改方块。普通 `place` 遇到返回 `false` 或校验抛错时只拒绝该条，其他有效记录继续恢复。`beforeRestore`、`afterRestore` 和 `activated` 仍按通过校验的组运行，组回调报错仍会撤销整组。
+- `copy.strict()` 在载具容器和同步 `restore` 时为真。拒绝任意一条应恢复的记录都会中止整次提交，跨所有者撤销已提交的约束和已登记的清理操作。原本就应跳过的接地连接只产生通知。
+
+`SkipReason` 区分接地 `GROUND`、选区外 `OUTSIDE_SELECTION`、端点未放置 `MISSING_ENDPOINT`、新编号被现有约束或未读记录占用 `OCCUPIED`、数据无效 `INVALID` 和调用方拒绝 `REJECTED`。缺少原 UUID 或没有可核实的副本端点时，不调用清理回调。通知数据可能为空，例如 Create 最终选区比预取范围小。
+
+需要阻止容器消耗的校验应放在 `accept`、`beforeRestore` 或 `afterRestore`。之后的物理激活失败仍能删除副本约束、撤销已登记的改动，但无法倒退外部工具已经完成的操作。维度关闭期间执行撤销时，不能依赖已经关闭的服务。
 
 ### 接入自己的蓝图工具
 
 公开接口位于 `compat.common`，使用 `BlueprintFrames` 和 `BlueprintJoints`。可编译示例见 [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java) 的 `captureLinks` 和 `restoreLinks`。请在对应维度的服务端线程调用，避开物理回调。
 
 1. 为每个选中的物体分配唯一编号，传入 `BlueprintFrames.relative(index, sourceId, sourceOrigin)`。原点是蓝图工具在物体存储区中选作局部零点的方块，物体整体的旋转由蓝图工具处理。
-2. 用独立的 NBT 子标签调用 `BlueprintJoints.capture(level, frames, data)`，把结果和原物体映射一起保存。检查 `SaveResult.saved()` 和 `limitExceeded()`。零条也可能表示全部记录被筛掉。收纳原件前必须另行核对成品数据是否包含所有预期键。普通复制可用不返回统计的 `save`。
+2. 用独立的 NBT 子标签调用 `BlueprintJoints.captureDetailed(level, frames, data)`，把结果和原物体映射一起保存。检查 `CaptureResult.saved()`、`skipped()`、`limitExceeded()` 和 `ownerRejected()`。即使 `saved()` 为零，只要 `skipped()` 大于零也要保留通知并调用放置接口。收纳原件前必须另行核对成品数据是否包含所有预期键。普通复制可用不返回统计的 `save`。
+
+   原有 `capture` 和 `SaveResult(int saved, boolean limitExceeded)` 继续可用。所有者拒绝导出时 `capture` 抛出 `IllegalStateException`，避免将拒绝误认为空选区。需要区分拒绝原因或处理清理通知时使用 `captureDetailed`。
 3. 放置时，用编号和原物体 UUID 同时核对本次映射，返回 `new BlueprintFrames(index, newBodyId, newOrigin)`。只允许指向本次新建的物体。为每个不同的源 UUID 分配一个新 UUID。每次放置时，Clevis 对每个源 UUID 只调用一次分配函数，共用同一禁碰批次的记录会自动复用结果。
 4. 普通复制用 `place`，当场解析映射，稍后成组创建，允许跳过无效或不可用的记录。收纳还原则在蓝图工具仍能撤销放置时调用 `restore`。它同步校验和提交，提交失败时撤销已提交的组。调用方需撤销物体放置并保留原容器数据。若之后主动取消放置，调用方还需移除返回的约束组。物理约束在下一次维度统一提交时才会激活。
 
 ### Create 的保存和施工边界
 
-本地文件由客户端写入。保存包含多个物理体的蓝图时，客户端向服务端请求一次所选物体的快照，服务端仅处理同维度、在玩家附近 256 格范围内且已加载的物体。放置只接受 Sable 为本次放置创建的物体映射。蓝图台上传仍受 Create 的文件大小设置限制。
+本地文件由客户端写入。保存包含至少一个物理体的蓝图时，客户端向服务端请求一次所选物体的快照，服务端仅处理同维度、在玩家附近 256 格范围内且已加载的物体。放置只接受 Sable 为本次放置创建的物体映射。蓝图台上传仍受 Create 的文件大小设置限制。
 
 每次选择最多处理 512 个物理体。蓝图大炮的物理体部分最多处理 65536 个方块位置及实体，目标须在大炮 256 格范围内。材料使用 Create 的需求和库存接口，方块实体写入经过 Create 的安全数据处理。没有有效打印材料的方块或实体会跳过。普通方块仍由 Create 原流程打印。物理体的打印进度随大炮保存，继续前核对蓝图内容、锚点和朝向。大炮在全部材料抵达后集中生成物理体，大型结构建议分批打印。
 

@@ -124,24 +124,22 @@ final class ProbeCommandTree {
     private static LiteralArgumentBuilder<CommandSourceStack> clevisCommand() {
         var root = Commands.literal("clevis");
         root.requires(ProbeCommandTree::canUse);
-        root.then(purgeCommand());
+        root.then(maintenance("purge", Bench::purge));
+        root.then(maintenance("unread", Bench::unread));
         root.executes(ProbeCommandTree::showHelp);
         root.then(optionsCommand());
         return root;
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> purgeCommand() {
-        var purge = Commands.literal("purge");
-        purge.requires(ProbeCommandTree::canPurge);
-        purge.executes(ProbeCommandTree::previewPurge);
-        purge.then(confirmPurgeCommand());
-        return purge;
-    }
-
-    private static LiteralArgumentBuilder<CommandSourceStack> confirmPurgeCommand() {
-        var confirm = Commands.literal("confirm");
-        confirm.executes(ProbeCommandTree::confirmPurge);
-        return confirm;
+    private static LiteralArgumentBuilder<CommandSourceStack> maintenance(
+            String name,
+            java.util.function.BiFunction<CommandSourceStack, Boolean, String> action) {
+        return Commands.literal(name)
+                .requires(ProbeCommandTree::canPurge)
+                .executes(context -> maintain(context.getSource(), false, action))
+                .then(
+                        Commands.literal("confirm")
+                                .executes(context -> maintain(context.getSource(), true, action)));
     }
 
     private static RequiredArgumentBuilder<CommandSourceStack, String> optionsCommand() {
@@ -170,14 +168,6 @@ final class ProbeCommandTree {
         return ProbeCommands.run(context.getSource().getPlayerOrException(), "help");
     }
 
-    private static int previewPurge(CommandContext<CommandSourceStack> context) {
-        return purge(context.getSource(), false);
-    }
-
-    private static int confirmPurge(CommandContext<CommandSourceStack> context) {
-        return purge(context.getSource(), true);
-    }
-
     private static int runOptions(CommandContext<CommandSourceStack> context)
             throws CommandSyntaxException {
         return ProbeCommands.run(
@@ -196,14 +186,17 @@ final class ProbeCommandTree {
         return SharedSuggestionProvider.suggest(options, builder);
     }
 
-    private static int purge(CommandSourceStack source, boolean confirm) {
+    private static int maintain(
+            CommandSourceStack source,
+            boolean confirm,
+            java.util.function.BiFunction<CommandSourceStack, Boolean, String> action) {
         try (var language =
                 Text.forPlayer(source.getEntity() instanceof ServerPlayer player ? player : null)) {
             try {
-                String text = Bench.purge(source, confirm);
+                String text = action.apply(source, confirm);
                 source.sendSuccess(() -> Component.literal(text), confirm);
                 return 1;
-            } catch (IllegalStateException e) {
+            } catch (IllegalArgumentException | IllegalStateException e) {
                 source.sendFailure(Component.literal(Text.error(e)));
                 return 0;
             }

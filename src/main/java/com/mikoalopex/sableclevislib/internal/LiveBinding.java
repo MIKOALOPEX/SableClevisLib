@@ -17,6 +17,11 @@ public interface LiveBinding {
 
     void update(ServerSubLevelContainer container, Joint next);
 
+    /** A null drive restores the declaration. A NaN rate selects position mode. */
+    default void runtimeMotor(Joint.Axis axis, Joint.Drive drive, double rate) {
+        throw new IllegalArgumentException("Binding has no motor");
+    }
+
     boolean controlled();
 
     StepResult step(ServerSubLevelContainer container, double dt);

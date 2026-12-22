@@ -196,7 +196,17 @@ final class GuideController {
         gain = scale;
     }
 
+    private boolean overridingSpeed;
+
+    void overrideChanged(boolean velocity) {
+        if (!velocity || !overridingSpeed) command = Double.NaN;
+        overridingSpeed = velocity;
+        lastTarget = Double.NaN;
+        settled = 0;
+    }
+
     void resetCommand() {
+        overridingSpeed = false;
         command = lastTarget = Double.NaN;
         settled = 0;
     }
@@ -269,7 +279,12 @@ final class GuideController {
         return origin.lengthSquared() <= 0.0025 ? StepResult.APPLY : StepResult.CONTINUE;
     }
 
-    StepResult step(Joint joint, GenericConstraintHandle handle, double dt, Vector3d local) {
+    StepResult step(
+            Joint joint,
+            GenericConstraintHandle handle,
+            double dt,
+            Vector3d local,
+            Binding.Command override) {
         changed = false;
         if (joint.entering()) return enter(joint, handle, dt, local);
         var guide = joint.guide();
@@ -314,7 +329,8 @@ final class GuideController {
                 frameChanges++;
             }
         }
-        var motor = joint.drives().get(TX);
+        var motor = override == null ? joint.drives().get(TX) : override.drive;
+        double rate = override == null ? guide.rate() : override.rate;
         double speed =
                 dt > 0 && Double.isFinite(previous)
                         ? delta(path, s, previous) / dt
@@ -322,14 +338,14 @@ final class GuideController {
         previous = s;
         if (motor == null) return StepResult.CONTINUE;
         boolean approachingStop = true;
-        if (guide.rate() != 0) {
+        if (override == null ? rate != 0 : override.velocity()) {
             if (!Double.isFinite(command)) command = s;
-            double lead = delta(path, command, s) + guide.rate() * dt;
+            double lead = delta(path, command, s) + rate * dt;
             // Limit accumulated error when a follower is blocked by an external load.
             command = bound(joint, s + Math.clamp(lead, -1, 1));
             approachingStop =
                     (path == null || !path.closed())
-                            && bound(joint, command + Math.signum(guide.rate())) == command;
+                            && bound(joint, command + Math.signum(rate)) == command;
         } else {
             command = bound(joint, motor.target());
         }
@@ -348,6 +364,7 @@ final class GuideController {
         }
         if (!joining
                 && !converging
+                && override == null
                 && guide.autoLock()
                 && approachingStop
                 && motor.stiffness() > 0

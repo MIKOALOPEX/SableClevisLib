@@ -46,7 +46,7 @@ final class RadialBinding extends Binding {
     @Override
     public void update(ServerSubLevelContainer container, Joint next) {
         if (next.equals(source)) return;
-        Joint previous = source;
+        Joint previous = resetOverrides() ? null : source;
         source = next;
         if (previous == null || next.contacts() != previous.contacts())
             handle.setContactsEnabled(next.contacts());
@@ -86,8 +86,7 @@ final class RadialBinding extends Binding {
         if (!pull || source.drives().get(TX).target() > 0) frame.update(linear, local(source));
         if (gains != MotorGains.RAW && (nextSample -= dt) <= 0) {
             nextSample = 0.25;
-            if (gains.sample(source, host, follower, null, null))
-                motor(TX, source.drives().get(TX));
+            if (gains.sample(source, host, follower, null, null)) motor(TX, drive(TX));
         }
         return StepResult.CONTINUE;
     }

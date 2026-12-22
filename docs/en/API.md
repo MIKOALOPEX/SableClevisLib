@@ -332,6 +332,20 @@ Different ranges remain separate records. Overlapping ranges with the same drive
 
 For the native entry point, the factory passed to `create` supplies a fresh Sable configuration on each build or rebuild. `configure` replaces the configuration callback. It applies to the current handle and runs again after a rebuild. Native properties the callback leaves untouched can keep their old values. `onStep` holds one callback. Use `onStep(null)` to stop it. Never cache or remove a borrowed handle or pass it to an asynchronous task.
 
+### Runtime motor control
+
+Declare a drive on each required axis once. Wait for `ACTIVE` and send commands on the server thread outside physics callbacks. The example uses the `piston` factory in [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java). Choose one command for the current control mode.
+
+```java
+piston.runtimeMotor(TX, new Joint.Drive(3.0, 1200, 80, 5000));
+piston.runtimeSpeed(TX, -0.5, 1200, 80, 5000);
+piston.clearRuntimeMotor(TX);
+```
+
+The first command targets 3 blocks. The second retracts at a requested 0.5 blocks per second. The last restores the declared settings on TX only. Both commands accept stiffness, damping and a force or torque cap in that order. A zero cap means unlimited. Use radians and radians per second for rotations. A speed of zero holds the current reference. Positive stiffness is required for speed control. Sable receives position targets at each physics step with bounded lead, so a blocked actuator can move more slowly.
+
+Overrides affect only existing `Joint.drives()` motors. They preserve the UUID, declaration and native handles. They never mark the store dirty or enter snapshots and blueprints. Identical commands are ignored. Changing the declaration, losing the binding or reloading clears the overrides. A runtime TX command suppresses guide auto-lock. Entry, held travel and temporary attraction reject commands. Springs accept non-negative length targets only. Path freedom channels, winches and drives managed directly through native handles have their own controllers.
+
 ### Advanced extension points
 
 For direct control over native handles and submission timing, extend `ConstraintSet<K, E>` and `ConstraintSet.Entry<K>`. Obtain the per-level instance through the set's `service`. The set owns its entries. Call `submit` to register a key and endpoints, using `null` for ground. Reuse the entry for subsequent changes to that key. Call `schedule` to queue another update.
@@ -380,6 +394,14 @@ To restore constraints after restart, call `persist(owner, name)` before declari
 
 If a record fails to parse, its key stays reserved to prevent accidental replacement. An owner or structure mismatch for the whole store prevents opening it. Preserve the original data and check diagnostics before attempting recovery. Persistence stores declarations, rope lengths and exclusion batches. Native handles are recreated. Avoid relying on the internal serialization layout or assuming automatic migration between releases. Back up worlds before upgrading and use matching versions on both sides of a multiplayer connection.
 
+Valid unmarked stores open directly and receive a marker on the next normal save. An unknown or malformed marker, damaged file or owner mismatch prevents the store from opening. Catch `IllegalStateException` from `persist` and suspend writes for that owner in this level. Other owners can continue. Preserve the file. When downgrading, restore a pre-upgrade world backup because older readers may ignore new fields.
+
+Use `JointStorage` on the server thread outside physics callbacks. Each operation targets one open owner store in the current level. The caller controls access.
+
+- `unread(service, owner)` returns the original slot names that could not be parsed. Waiting and failed live declarations are excluded.
+- `backup(service, owner)` writes a snapshot under the dimension's `data/clevis-backups/` directory and returns its file name. It includes stored declarations, collision batches, custom NBT and unread records.
+- `discardUnread(service, owner, selected)` takes a confirmed, nonempty set of slot names and returns the backup file name. If any selected key is no longer unread or backup fails, all records remain intact. See `Consumer.unreadSlots` and `Consumer.discardConfirmed`.
+
 ### Runtime environment
 
 See the [README](../../README.md) for minimum dependencies and optional integrations. Compile and run against the same main JAR version and attach its matching Javadoc. Isolate references to optional mods in dedicated adapters when loading conditionally.
@@ -396,20 +418,46 @@ The wand participates when enabled. Third-party mods opt in explicitly. If your 
 
 Copying preserves the original picks, solver anchors, movement and rotation frames, current paid-out rope length and target length. On placement, the blueprint session allocates new UUIDs for constraints and independent exclusion batches. Ordinary copies skip records with missing bodies. Vehicle containers require complete restoration of the archived records at submission. Work runs during capture, placement and printing without a continuous world scan.
 
-A blueprint can carry up to 1024 Clevis records. Each request is limited to 1 MiB and the total to 4 MiB. Exceeding any export limit logs a warning on the server and omits the entire set of Clevis data. Save large structures in smaller groups.
+A blueprint can carry up to 1024 joint requests and cleanup notices combined. Each request is limited to 1 MiB. Owner NBT is limited to 64 KiB and 32 levels per joint. Requests and metadata share a 4 MiB budget. Exceeding any export limit logs a warning on the server and omits the entire set of Clevis data. Save large structures in smaller groups.
+
+Import checks the format, count and combined size before parsing requests, allocating UUIDs or calling the host. For unknown formats, malformed lists or excessive totals, ordinary `place` skips the Clevis section and logs one warning, including the actual and allowed totals for budget failures. Within the overall budget, a malformed or oversized record is skipped individually. Strict `restore` throws on these failures. The host must cancel the move and retain the original archive.
+
+### Linking copied blocks to joints
+
+Register `BlueprintOwners.register(owner, hooks)` once during setup. Implement `compat.common.BlueprintHooks` for your own block types. Each copy receives a separate `Restore` context for each owner. See `registerControlledDoors` and `linkDoor` in [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java).
+
+1. Set owner NBT with `ref.customData(tag)`. Open stores retain it with the joint. Reads and writes copy the tag. An empty compound clears it. The optional `capture` callback edits a detached export copy. Include only fields safe to share with players. Never transfer inventories, credentials or unrestricted block entity tags.
+2. In `beforeRestore`, look up `copy.joints().get(oldJointId).target()` and `copy.bodies().get(oldBodyId).target()`. The maps cover this owner's copied joints and their endpoints. Translate original plot block coordinates with `copy.mapBlock(oldBodyId, oldPosition)`. The host handles world rotation. Update the entry's `data()` here so a second copy starts from the new identifiers.
+
+   Older copies may contain only source UUIDs and relative anchors. Their joints can still be restored. Check `copy.canMapBlock(oldBodyId)` before translating a block. Without an original plot origin the new UUID is available, but `mapBlock` throws `IllegalArgumentException`. Owners that require a position can decline that entry in `accept`. Providers can supply a verified original origin through `Destination.sourceOrigin`. Never guess an origin.
+3. In `afterRestore`, the new references exist in `group.members()` under the new UUID strings. Validate the destination block, ownership and expected connection first. Register `copy.onRollback(undo)` before modifying a block or index, then set the new ID, mark the block changed and synchronize it. The library never applies arbitrary NBT to blocks.
+4. Use `activated` for work requiring active handles. Compensation runs in reverse order on failure or cancellation before activation completes. After successful activation, normal removal belongs to the caller.
+
+#### Clearing stale links and rejecting individual entries
+
+- **One selected endpoint or a ground connection.** `captureSkipped` receives the original reference, the selected body UUID and an empty tag. Export only safe fields needed to locate the copied controller. These notices carry no physical joint request and allocate no new joint ID.
+- **On placement**, `skipped(copy, source, reason, data)` receives the original joint UUID and verified endpoint mappings for the copy. This runs even for a notice-only blueprint. Match the block type and its old UUID, register `copy.onRollback(...)`, then clear the local reference on the copy. Never delete the original joint using that ID.
+- **Validate each candidate** in `accept(copy, source, entry)`. This context contains just that candidate. You can remap its metadata here. Leave block changes until submission. Returning `false` or throwing on an ordinary `place` rejects only this candidate. `beforeRestore`, `afterRestore` and `activated` operate on the accepted group. Exceptions there still roll back the group.
+- `copy.strict()` is true for vehicle containers and synchronous `restore`. Rejecting any required joint aborts the entire submission across owners and undoes registered cleanup. Intentionally excluded ground links only generate notices.
+
+`SkipReason` distinguishes `GROUND`, `OUTSIDE_SELECTION`, `MISSING_ENDPOINT`, `OCCUPIED`, `INVALID` and `REJECTED`. `OCCUPIED` covers both live declarations and keys reserved by unread records. A cleanup callback requires an identifiable source UUID and at least one verifiable destination. Notification data can be empty, for example when Create's final selection is smaller than its preview.
+
+Perform checks that must prevent container consumption during `accept`, `beforeRestore` or `afterRestore`. A later activation failure can remove copied joints and undo registered changes, but cannot rewind a completed host operation. At level shutdown, compensation must work without the closed service.
 
 ### Adding a blueprint provider
 
 `compat.common.BlueprintFrames` and `compat.common.BlueprintJoints` are public. See `captureLinks` and `restoreLinks` in [Consumer.java](../../examples/consumer/src/main/java/example/clevis/Consumer.java). Run on the level's server thread outside physics callbacks.
 
 1. Assign each selected plot a unique index. Pass `BlueprintFrames.relative(index, sourceId, sourceOrigin)` for each plot. The origin is the block the host treats as local zero in plot storage. The host handles body rotation.
-2. Call `BlueprintJoints.capture(level, frames, data)` with a dedicated compound. Store it alongside your source mapping. Check `SaveResult.saved()` and `limitExceeded()`. An empty result can also mean every record was filtered out. Before moving originals, independently verify that the final archive contains every required key. For ordinary copies, `save` discards the result.
+2. Call `BlueprintJoints.captureDetailed(level, frames, data)` with a dedicated compound. Store it alongside your source mapping. Check `CaptureResult.saved()`, `skipped()`, `limitExceeded()` and `ownerRejected()`. Keep the data and run placement if `skipped()` is positive even when `saved()` is zero. Before moving originals, independently verify that the final archive contains every required key. For ordinary copies, `save` discards the result.
+
+   The original `capture` and `SaveResult(int saved, boolean limitExceeded)` remain available. An owner veto makes `capture` throw `IllegalStateException` so the host cannot mistake a refusal for an empty selection. Use `captureDetailed` for explicit rejection status and notice counts.
 3. On placement, resolve each index **and original UUID** against the host's mapping for this copy. Return `new BlueprintFrames(index, newBodyId, newOrigin)`. Only accept newly created bodies. Supply a fresh UUID for each distinct source ID. Clevis calls the allocator once per ID and reuses the result for shared batches within that placement.
 4. For ordinary copies, `place` resolves mappings immediately and queues group creation. Invalid or unavailable entries can be skipped. For a move, call `restore` while the host can still roll back. It validates and submits synchronously, removing earlier groups if submission fails. On failure, undo the host placement and retain the archive. If the host cancels later, remove the returned groups. Physics activation follows at the next level flush.
 
 ### Create export and printing limits
 
-The client writes local files. When saving a schematic with multiple physical bodies, it requests one snapshot of the selection from the server. The server considers only loaded bodies in the same dimension within 256 blocks of the player. Placement accepts only the body mapping Sable created for that placement. Create's file size setting still limits Schematic Table uploads.
+The client writes local files. When saving a schematic with one or more physical bodies, it requests one snapshot of the selection from the server. The server considers only loaded bodies in the same dimension within 256 blocks of the player. Placement accepts only the body mapping Sable created for that placement. Create's file size setting still limits Schematic Table uploads.
 
 Each selection supports up to 512 physical bodies. The physical portion of a Schematicannon print supports up to 65536 block positions and entities. Targets must be within 256 blocks of the cannon. The adapter uses Create's material requirements and inventory interfaces and applies Create's safe data handling to block entities. It skips blocks or entities with no valid printing material. Create prints ordinary blocks as usual.
 

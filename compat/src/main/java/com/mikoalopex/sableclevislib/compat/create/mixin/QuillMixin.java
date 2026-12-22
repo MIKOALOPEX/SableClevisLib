@@ -70,7 +70,7 @@ abstract class QuillMixin {
                 return;
             }
         }
-        if (ids.size() < 2) return;
+        if (ids.isEmpty()) return;
         var token = UUID.randomUUID();
         QuillNetwork.request(
                 new QuillNetwork.Request(token, ids),

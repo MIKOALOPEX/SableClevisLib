@@ -35,9 +35,13 @@ final class JointArchives {
         store.restore(
                 level.dimension().location().toString(),
                 (slot, joint) -> {
+                    var data = store.custom(slot);
+                    var sources = store.sources(slot);
+                    if (!sources.isEmpty() && !CollisionGroups.independentCarrier(joint))
+                        throw new IllegalArgumentException("Unexpected collision batches");
                     var ref = service.declare(new Key(owner, slot), joint);
-                    if (CollisionGroups.independentCarrier(joint))
-                        ref.restoreSources(store.sources(slot));
+                    ref.restoreData(data);
+                    if (!sources.isEmpty()) ref.restoreSources(sources);
                 });
         archives.put(owner, store);
     }

@@ -11,6 +11,7 @@ import com.mikoalopex.sableclevislib.api.FacePick;
 import com.mikoalopex.sableclevislib.api.Joint;
 import com.mikoalopex.sableclevislib.api.JointRef;
 import com.mikoalopex.sableclevislib.api.JointSelection;
+import com.mikoalopex.sableclevislib.api.JointStorage;
 import com.mikoalopex.sableclevislib.api.Joints;
 import com.mikoalopex.sableclevislib.api.Mount;
 import com.mikoalopex.sableclevislib.api.RailPath;
@@ -40,7 +41,13 @@ import java.util.stream.Collectors;
 final class Bench {
     final WandDirectory directory;
 
-    private record Purge(long expires, List<JointSelection> targets) {}
+    private record Target(Clevis service, JointSelection selection) {}
+
+    private record Purge(long expires, List<Target> targets) {}
+
+    private record Unread(long expires, Bench bench, Set<String> slots) {}
+
+    private static final Map<Object, Unread> UNREAD = new HashMap<>();
 
     private static final Map<Object, Purge> PURGES = new HashMap<>();
     private static final Map<ServerLevel, Bench> LEVELS = new IdentityHashMap<>();
@@ -215,17 +222,20 @@ final class Bench {
         if (event.getLevel() instanceof ServerLevel level) {
             LEVELS.remove(level);
             PURGES.clear();
+            UNREAD.clear();
         }
     }
 
     static void stop(ServerStoppingEvent event) {
         LEVELS.clear();
         PURGES.clear();
+        UNREAD.clear();
     }
 
     static void forget(UUID user) {
         LEVELS.values().forEach(bench -> bench.players.remove(user));
         PURGES.remove(user);
+        UNREAD.remove(user);
         Sampling.cancel(user);
     }
 
@@ -497,30 +507,52 @@ final class Bench {
     }
 
     static void expire(long now) {
+        if (!UNREAD.isEmpty()) UNREAD.values().removeIf(p -> now > p.expires);
         if (!PURGES.isEmpty()) PURGES.values().removeIf(p -> now > p.expires);
     }
 
-    static String purge(CommandSourceStack source, boolean confirm) {
-        var server = source.getServer();
-        Object actor =
-                source.getEntity() == null
-                        ? List.of(
-                                source.getTextName(),
-                                source.getLevel().dimension(),
-                                source.getPosition())
-                        : source.getEntity().getUUID();
+    private static Object actor(CommandSourceStack source) {
+        return source.getEntity() == null
+                ? List.of(source.getTextName(), source.getLevel().dimension(), source.getPosition())
+                : source.getEntity().getUUID();
+    }
+
+    static String unread(CommandSourceStack source, boolean confirm) {
+        var bench = get(source.getLevel());
+        var actor = actor(source);
+        var now = source.getServer().getTickCount();
+        var preview = UNREAD.remove(actor);
+        var slots = JointStorage.unread(bench.service, OWNER);
         if (!confirm) {
-            var targets = new ArrayList<JointSelection>();
+            if (slots.isEmpty()) return Text.get("sableclevistest.bench.unread_empty");
+            UNREAD.put(actor, new Unread(now + 600, bench, slots));
+            return Text.get("sableclevistest.bench.unread_preview")
+                    .formatted(source.getLevel().dimension().location(), slots.size());
+        }
+        if (preview == null
+                || preview.bench != bench
+                || now > preview.expires
+                || !preview.slots.equals(slots))
+            throw Text.state("sableclevistest.bench.unread_expired");
+        var backup = JointStorage.discardUnread(bench.service, OWNER, preview.slots);
+        return Text.get("sableclevistest.bench.unread_done").formatted(slots.size(), backup);
+    }
+
+    static String purge(CommandSourceStack source, boolean confirm) {
+        var actor = actor(source);
+        var server = source.getServer();
+        if (!confirm) {
+            var targets = new ArrayList<Target>();
             for (var level : server.getAllLevels()) {
                 var bench = get(level);
                 if (bench.storeUnavailable)
                     throw new Text.StateFeedback(
                             Text.get("sableclevistest.bench.storage_unavailable_stopped_clearing")
                                     + level.dimension().location());
-                targets.add(bench.service.select(OWNER));
+                targets.add(new Target(bench.service, bench.service.select(OWNER)));
             }
             PURGES.put(actor, new Purge(server.getTickCount() + 600, targets));
-            int count = targets.stream().mapToInt(JointSelection::size).sum();
+            int count = targets.stream().mapToInt(t -> t.selection.size()).sum();
             return Text.get("sableclevistest.bench.server_wide")
                     + count
                     + Text.get(
@@ -529,11 +561,14 @@ final class Bench {
         var preview = PURGES.remove(actor);
         if (preview == null || server.getTickCount() > preview.expires)
             throw Text.state("sableclevistest.bench.preview_first_with_clevis_purge");
+        // Finish every dimension's backup before removing the first declaration.
+        for (var target : preview.targets)
+            if (target.selection.size() > 0) JointStorage.backup(target.service, OWNER);
         for (var level : server.getAllLevels())
             get(level).players.values().forEach(s -> s.area.stop());
         int done = 0, skipped = 0, failed = 0;
         for (var target : preview.targets) {
-            var result = target.remove();
+            var result = target.selection.remove();
             done += result.applied();
             skipped += result.skipped();
             failed += result.failures().size();
